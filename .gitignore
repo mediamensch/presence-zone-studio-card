@@ -1,0 +1,6 @@
+node_modules/
+.DS_Store
+*.log
+PROJECT_CONTEXT.md
+.agents/
+GEMINI.md

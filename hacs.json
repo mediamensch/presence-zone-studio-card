@@ -1,0 +1,6 @@
+{
+  "name": "Presence & Zone Studio Card",
+  "filename": "presence-zone-studio-card.js",
+  "render_readme": true,
+  "homeassistant": "2024.1.0"
+}

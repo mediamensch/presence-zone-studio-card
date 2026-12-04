@@ -1,0 +1,498 @@
+const fs = require("fs");
+const path = require("path");
+
+const SRC_FILE = path.join(__dirname, "..", "src", "presence-zone-studio-card.js");
+const OUT_FILE = path.join(__dirname, "..", "dist", "presence-zone-studio-card.js");
+
+let code = fs.readFileSync(SRC_FILE, "utf8");
+
+// Compact leading indentation, strip comments & blank lines safely
+const lines = code.split(/\r?\n/);
+const compacted = [];
+for (const rawLine of lines) {
+  let t = rawLine.trim();
+  if (!t || t.startsWith("//")) continue;
+  t = t.replace(/\s+\/\/\s+.*$/, "");
+  compacted.push(t);
+}
+
+const joined = [];
+for (const cur of compacted) {
+  if (joined.length > 0) {
+    const prev = joined[joined.length - 1];
+    if (/[;{},>]$/.test(prev) && !prev.startsWith("const CARD_TAG")) {
+      const sep = prev.endsWith(">") && cur.startsWith("<") ? "" : " ";
+      joined[joined.length - 1] = prev + sep + cur;
+      continue;
+    }
+  }
+  joined.push(cur);
+}
+
+code = joined.join("\n").replace(/>\s+</g, "><");
+
+// Convert to 100% pure ASCII
+let asciiCode = "";
+for (let i = 0; i < code.length; i++) {
+  const cp = code.codePointAt(i);
+  if (cp <= 0x7f) {
+    asciiCode += code[i];
+  } else if (cp <= 0xffff) {
+    asciiCode += "\\u" + cp.toString(16).padStart(4, "0");
+  } else {
+    asciiCode += "\\u{" + cp.toString(16) + "}";
+    i++;
+  }
+}
+
+fs.writeFileSync(OUT_FILE, asciiCode, "utf8");
+
+const nonAsciiLeft = asciiCode.replace(/[\x00-\x7F]/g, "").length;
+const b64Len = Buffer.from(asciiCode, "utf8").toString("base64").length;
+console.log("Raw ASCII bytes:", asciiCode.length);
+console.log("Base64 bytes:", b64Len);
+console.log("Non-ASCII chars remaining:", nonAsciiLeft);
+if (nonAsciiLeft !== 0) throw new Error("Expected 0 non-ASCII characters");
+if (asciiCode.length >= 128000) throw new Error(`Expected < 128KB, got ${asciiCode.length}`);
+
+function makeHass() {
+  return {
+    entities: {
+      "binary_sensor.bewegungsmelder_bad_occupancy": { area_id: "bad" },
+    },
+    devices: {},
+    areas: { bad: { name: "Bad" } },
+    states: {
+      "number.demo_radar_zone_1_x1": { state: "unavailable", attributes: { min: -4860, max: 4860 } },
+      "number.demo_radar_zone_1_y1": { state: "unavailable", attributes: { min: 0, max: 7560 } },
+      "number.demo_radar_zone_1_x2": { state: "unavailable", attributes: { min: -4860, max: 4860 } },
+      "number.demo_radar_zone_1_y2": { state: "unavailable", attributes: { min: 0, max: 7560 } },
+      "binary_sensor.demo_radar_presence": { state: "unavailable", attributes: { device_class: "occupancy", friendly_name: "Wohnzimmerpräsenz Presence" } },
+      "binary_sensor.bewegungsmelder_bad_occupancy": { state: "off", attributes: { device_class: "occupancy", friendly_name: "Bewegungsmelder Belegung" } },
+      "binary_sensor.presence_schlafzimmer_occupancy": { state: "off", attributes: { device_class: "occupancy", friendly_name: "Presence Schlafzimmer Belegung" } },
+      "binary_sensor.bewegungsmelder_flur_occupancy": { state: "on", attributes: { device_class: "occupancy", friendly_name: "Bewegungsmelder Belegung" } },
+      "binary_sensor.echo_wohnzimmer_bewegung": { state: "off", attributes: { device_class: "motion", friendly_name: "Echo Wohnzimmer Bewegung" } },
+      "image.demo_vacuum_map": {
+        state: "2026-12-02",
+        attributes: {
+          entity_picture: "/api/image_proxy/image.demo_vacuum_map?token=demo",
+          calibration_points: [
+            { vacuum: { x: 20000, y: 20000 }, map: { x: 1000, y: 1000 } },
+            { vacuum: { x: 30000, y: 20000 }, map: { x: 1800, y: 1000 } },
+            { vacuum: { x: 20000, y: 30000 }, map: { x: 1000, y: 200 } }
+          ],
+          rooms: {
+            "1": { x0: 12000, y0: 21000, x1: 20000, y1: 26000, name: "Wohnzimmer" },
+            "2": { x0: 20000, y0: 21000, x1: 24000, y1: 25000, name: "Schlafzimmer" },
+            "3": { x0: 20000, y0: 18000, x1: 24000, y1: 21000, name: "Badezimmer" }
+          }
+        }
+      }
+    }
+  };
+}
+
+async function runCardTests() {
+  const defs = {};
+  global.HTMLElement = class {
+    constructor() { this.shadowRoot = null; }
+    attachShadow() {
+      this.shadowRoot = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+      return this.shadowRoot;
+    }
+  };
+  global.customElements = { get: (k) => defs[k], define: (k, v) => { defs[k] = v; } };
+  global.window = { innerWidth: 1200, addEventListener: () => {}, removeEventListener: () => {} };
+  global.localStorage = { getItem: () => null, setItem: () => {} };
+  global.Image = class { set src(v) {} };
+
+  new Function(asciiCode)();
+  const Cls = defs["presence-zone-studio-card"];
+  if (!Cls) throw new Error("Custom element not registered");
+
+  // 1. Default view (_selected === null): zones visible (read-only), motion=circle, presence=beam, clean header without top selector/place
+  const el = new Cls();
+  el.setConfig({ type: "custom:presence-zone-studio-card", title: "Test" });
+  el.hass = makeHass();
+  let html = el.shadowRoot.innerHTML;
+  if (el._selected !== null) throw new Error("Expected _selected === null on startup");
+  for (const forbidden of ['data-drag="sensor-move"', 'data-drag="simple-move"', 'data-drag="zone-move"', 'data-drag="zone-corner"', 'data-drag="sensor-rotate"', 'data-drag="simple-rotate"', 'rot-handle', 'btn-toggle-map', 'btn-toggle-clean', '.room-bar { flex-wrap: nowrap;', 'sel-edit-target', 'btn-place-sel']) {
+    if (html.includes(forbidden)) throw new Error(`Default view must NOT contain ${forbidden}`);
+  }
+  if (!html.includes('id="btn-toggle-beams"')) throw new Error("Missing btn-toggle-beams");
+  if (!html.includes('grid-template-columns: minmax(0, 1fr)')) throw new Error("Missing responsive minmax(0, 1fr) layout rule");
+  if (!html.includes('binary_sensor.bewegungsmelder_bad_occupancy') || !html.includes('binary_sensor.demo_radar_presence')) {
+    throw new Error("Live-Uebersicht must display standard entity IDs");
+  }
+  if (!html.includes('id="zone-poly-demo_radar-1"')) throw new Error("Default view MUST always display zones read-only");
+  if (!html.includes('<circle id="simple-beam-binary_sensor_bewegungsmelder_bad_occupancy"')) throw new Error("Motion sensor must default to circle");
+  if (!html.includes('<polygon id="simple-beam-binary_sensor_presence_schlafzimmer_occupancy"')) throw new Error("Presence sensor must default to beam");
+  console.log("Assertion 1 (Default view read-only zones + motion circle + presence beam + clean header + entity IDs): PASSED");
+
+  // 2. Selected LD2450 + editable minimalist mapLabel vs standard overview name
+  el._selectByKey("ld2450:demo_radar");
+  html = el.shadowRoot.innerHTML;
+  for (const required of ["rot-handle", "zone-poly-demo_radar-1", 'data-drag="zone-move"', 'data-drag="zone-corner"', 'data-drag="sensor-move"', 'data-drag="sensor-rotate"', 'id="btn-place-sel"', 'id="btn-back-view"', 'id="inp-ld-label"']) {
+    if (!html.includes(required)) throw new Error(`LD2450 selected view missing ${required}`);
+  }
+  for (const forbidden of ['data-drag="simple-move"', 'data-drag="simple-rotate"', 'sel-edit-target']) {
+    if (html.includes(forbidden)) throw new Error(`LD2450 selected view must NOT contain ${forbidden}`);
+  }
+  el._sensorStates["demo_radar"].mapLabel = "WZ";
+  el._render(true);
+  html = el.shadowRoot.innerHTML;
+  if (!html.includes('>WZ (off)</text>')) throw new Error("LD2450 SVG did not render custom mapLabel WZ");
+  el._selectByKey("");
+  html = el.shadowRoot.innerHTML;
+  if (!html.includes('>WZ (off)</text>') || !html.includes('Wohnzimmerpräsenz (Zonen)') || !html.includes('binary_sensor.demo_radar_presence')) {
+    throw new Error("Overview must keep standard LD2450 name/entity while SVG shows custom mapLabel");
+  }
+  console.log("Assertion 2 (Selected LD2450 edit panel, bottom Platzieren, & minimalist mapLabel): PASSED");
+
+  // 3. Selected simple sensor: motion (circle -> no rotate handle), switch to beam -> rotate handle + polygon, custom map name
+  el._selectByKey("simple:binary_sensor.bewegungsmelder_bad_occupancy");
+  html = el.shadowRoot.innerHTML;
+  if (!html.includes('data-drag="simple-move"') || !html.includes('id="btn-place-sel"') || !html.includes('id="btn-back-view"')) {
+    throw new Error("Missing simple-move / btn-place-sel / btn-back-view on selected motion sensor");
+  }
+  if (html.includes('data-drag="simple-rotate"')) throw new Error("Circle mode must NOT show simple-rotate");
+  if (html.includes('data-drag="zone-move"') || html.includes('data-drag="sensor-move"')) {
+    throw new Error("Simple selected view must NOT make LD2450 zones/pins draggable");
+  }
+  el._simplePrefs["binary_sensor.bewegungsmelder_bad_occupancy"].shape = "beam";
+  el._simplePrefs["binary_sensor.bewegungsmelder_bad_occupancy"].label = "Bad";
+  el._render(true);
+  html = el.shadowRoot.innerHTML;
+  if (!html.includes('<polygon id="simple-beam-binary_sensor_bewegungsmelder_bad_occupancy"') || !html.includes('data-drag="simple-rotate"')) {
+    throw new Error("Switching simple sensor to beam must render polygon & simple-rotate");
+  }
+  el._selectByKey("");
+  html = el.shadowRoot.innerHTML;
+  if (!html.includes('>Bad</text>') || !html.includes('Bewegungsmelder (Bad)') || !html.includes('binary_sensor.bewegungsmelder_bad_occupancy')) {
+    throw new Error("Overview must keep standard name & entity_id while SVG shows custom label Bad");
+  }
+  console.log("Assertion 3 (Per-sensor circle/beam switch, bottom Platzieren, & custom map name vs standard entity): PASSED");
+
+  // 4. Portrait rotation (orientation = "portrait")
+  el._selectByKey("");
+  el._globalPrefs.orientation = "portrait";
+  el._render(true);
+  html = el.shadowRoot.innerHTML;
+  if (!html.includes('<g id="world-group" transform="rotate(90')) {
+    throw new Error("Portrait mode did not apply rotate(90) on #world-group");
+  }
+  const vbMatch = html.match(/id="floor-svg"[^>]*viewBox="([^"]+)"/);
+  if (!vbMatch) throw new Error("Missing floor-svg viewBox");
+  const [,, vbw, vbh] = vbMatch[1].split(" ").map(Number);
+  if (!(vbh > vbw)) throw new Error(`Expected portrait viewBox h > w, got w=${vbw} h=${vbh}`);
+  console.log(`Assertion 4 (Portrait rotation w=${vbw} h=${vbh}): PASSED`);
+
+  // 5. Beams: AUS hides ONLY beams & circles while keeping all sensors & zones visible with status
+  el._selectByKey("");
+  el._globalPrefs.showBeams = false;
+  el._render(true);
+  html = el.shadowRoot.innerHTML;
+  for (const forbidden of ['id="simple-beam-', 'id="fov-demo_radar"', 'id="ring-demo_radar-']) {
+    if (html.includes(forbidden)) throw new Error(`Beams: AUS must hide ${forbidden}`);
+  }
+  for (const required of [
+    'id="simple-grp-binary_sensor_bewegungsmelder_bad_occupancy"',
+    'id="simple-grp-binary_sensor_bewegungsmelder_flur_occupancy"',
+    'class="pulse-ring"',
+    'id="pin-demo_radar"',
+    'id="zone-poly-demo_radar-1"',
+  ]) {
+    if (!html.includes(required)) throw new Error(`Beams: AUS must keep ${required}`);
+  }
+  console.log("Assertion 5 (Beams AUS hides beams/circles but keeps sensor pins, status & zones): PASSED");
+
+  // 6. Export / Import round-trip + UI panel + invalid JSON guard
+  const store = {};
+  global.localStorage = {
+    get length() { return Object.keys(store).length; },
+    key(i) { return Object.keys(store)[i] ?? null; },
+    getItem(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+    setItem(k, v) { store[k] = String(v); },
+  };
+  el._showTransfer = true;
+  el._sensorStates["demo_radar"].mount = { mapX: 1337, mapY: 777, angleDeg: 135, mirrorX: true };
+  el._sensorStates["demo_radar"].mapLabel = "Wohnzimmer Radar";
+  el._sensorStates["demo_radar"].zones[1].name = "Sofa";
+  el._simplePrefs["binary_sensor.bewegungsmelder_bad_occupancy"].mapX = 2100;
+  el._simplePrefs["binary_sensor.bewegungsmelder_bad_occupancy"].mapY = 900;
+  el._render(true);
+  html = el.shadowRoot.innerHTML;
+  for (const required of ['id="btn-toggle-transfer"', 'id="transfer-panel"', 'id="txt-export"', 'id="txt-import"', 'id="btn-export-copy"', 'id="btn-export-file"', 'id="btn-import-apply"', 'id="btn-import-file"']) {
+    if (!html.includes(required)) throw new Error(`Transfer panel missing ${required}`);
+  }
+  const exportedJson = el._exportSettingsJson();
+
+  const el2 = new Cls();
+  el2.setConfig({ type: "custom:presence-zone-studio-card", title: "PC" });
+  el2.hass = makeHass();
+  if (el2._importSettingsJson("{bad json") !== false) throw new Error("Invalid JSON must return false");
+  if (!el2._statusMsg?.isError) throw new Error("Invalid JSON must set error status");
+  if (el2._importSettingsJson(exportedJson) !== true) throw new Error("Valid JSON import failed");
+  if (el2._sensorStates["demo_radar"].mount.mapX !== 1337 || el2._sensorStates["demo_radar"].mount.angleDeg !== 135 || el2._sensorStates["demo_radar"].mount.mirrorX !== true) {
+    throw new Error("Imported LD2450 mount mismatch");
+  }
+  if (el2._sensorStates["demo_radar"].mapLabel !== "Wohnzimmer Radar" || el2._sensorStates["demo_radar"].zones[1].name !== "Sofa") {
+    throw new Error("Imported LD2450 label/zone mismatch");
+  }
+  if (el2._simplePrefs["binary_sensor.bewegungsmelder_bad_occupancy"].mapX !== 2100 || el2._simplePrefs["binary_sensor.bewegungsmelder_bad_occupancy"].label !== "Bad" || el2._simplePrefs["binary_sensor.bewegungsmelder_bad_occupancy"].shape !== "beam") {
+    throw new Error("Imported simple sensor prefs mismatch");
+  }
+  if (el2._globalPrefs.showBeams !== false || el2._globalPrefs.orientation !== "portrait") {
+    throw new Error("Imported global prefs mismatch");
+  }
+  if (!store["presence_zone_studio_v1:demo_radar"] || !store["presence_zone_studio_simple_v1"] || !store["presence_zone_studio_global_v1"]) {
+    throw new Error("Import must persist all three storage keys");
+  }
+  console.log("Assertion 6 (Export/Import panel, JSON validation, round-trip & localStorage persistence): PASSED");
+
+  // 7. Custom background_image + background_rect preserves old map calibration/coords & clamps Wohnzimmer glare
+  global.localStorage = {
+    getItem: (k) => (k === "presence_zone_studio_global_v1" ? JSON.stringify({ mapOpacity: 0.15 }) : null),
+    setItem: () => {},
+  };
+  const el3 = new Cls();
+  el3.setConfig({
+    type: "custom:presence-zone-studio-card",
+    title: "CustomBG",
+    background_image: "data:image/jpeg;base64,TEST",
+    background_rect: { x: 300, y: 400, w: 1000, h: 600 },
+    background_bg: "#f4f1ee",
+    hide_room_labels: true,
+  });
+  el3.hass = makeHass();
+  if (el3._globalPrefs.mapOpacity !== 0.85) throw new Error(`Expected stale mapOpacity 0.15 reset to 0.85, got ${el3._globalPrefs.mapOpacity}`);
+  const vc3 = el3._getViewConfig();
+  if (Math.abs(vc3.scalePxPerMm - 0.08) > 1e-6) throw new Error(`Expected scalePxPerMm=0.08, got ${vc3.scalePxPerMm}`);
+  if (vc3.baseVb.y < 300) throw new Error(`Expected clamped Wohnzimmer glare in baseVb.y, got ${vc3.baseVb.y}`);
+  html = el3.shadowRoot.innerHTML;
+  if (!html.includes('<g opacity="0.92"><rect')) throw new Error("Custom background must render with opacity 0.92");
+  if (!html.includes('<image x="300" y="400" width="1000" height="600" href="data:image/jpeg;base64,TEST"')) {
+    throw new Error("Missing calibrated custom background <image>");
+  }
+  if (html.includes('>Wohnzimmer</text>')) throw new Error("Custom background with hide_room_labels should hide duplicate room SVG text");
+  el3._imgCache["data:image/jpeg;base64,TEST"] = { loaded: false, loading: false, error: true, width: 1000, height: 800 };
+  el3._render(true);
+  html = el3.shadowRoot.innerHTML;
+  if (!html.includes('/api/image_proxy/image.demo_vacuum_map?token=demo') || html.includes('href="data:image/jpeg;base64,TEST"') || !html.includes('Bild-Fehler: data:image/jpeg;base64,TEST')) {
+    throw new Error("Expected fallback to Roborock map when custom background fails to load");
+  }
+  console.log("Assertion 7 (Custom background image calibrated to old map coords + glare clamp + fallback): PASSED");
+
+  // 8. Zone-1/2/3 counter healing, HA registry name sync, live targets in Overview, & LD2450 map visibility toggle
+  const store8 = {
+    "presence_zone_studio_v1:living_radar": JSON.stringify({
+      mount: { mapX: 900, mapY: 500, angleDeg: 270, mirrorX: false },
+      mapLabel: "Präsenz",
+      zones: {
+        1: { name: "Alt-1", color: "#38bdf8", counterEntityId: "sensor.living_radar_deleted_old_count", x1: -2400, y1: 3000, x2: -1200, y2: 6000 },
+        2: { name: "Schreibtisch", color: "#34d399", counterEntityId: "sensor.living_radar_deleted2_count", x1: -800, y1: 2500, x2: 1000, y2: 4800 },
+        3: { name: "Sofa", color: "#f59e0b", counterEntityId: "sensor.living_radar_zone_3_all_target_count", x1: -800, y1: 0, x2: 1000, y2: 2500 },
+      },
+    }),
+  };
+  global.localStorage = {
+    get length() { return Object.keys(store8).length; },
+    key(i) { return Object.keys(store8)[i] ?? null; },
+    getItem(k) { return Object.prototype.hasOwnProperty.call(store8, k) ? store8[k] : null; },
+    setItem(k, v) { store8[k] = String(v); },
+  };
+  const h8 = {
+    entities: {
+      "sensor.living_radar_zone_1_all_target_count": { name: "Küche All Target Count" },
+      "sensor.living_radar_zone_2_all_target_count": { name: "" },
+      "sensor.living_radar_zone_3_all_target_count": { name: "Sofa All Target Count" },
+    },
+    devices: {}, areas: {},
+    states: {
+      "number.living_radar_zone_1_x1": { state: "-2400.0", attributes: { min: -4860, max: 4860 } },
+      "number.living_radar_zone_1_x2": { state: "-1200.0", attributes: { min: -4860, max: 4860 } },
+      "number.living_radar_zone_1_y1": { state: "3000.0", attributes: { min: 0, max: 7560 } },
+      "number.living_radar_zone_1_y2": { state: "6000.0", attributes: { min: 0, max: 7560 } },
+      "number.living_radar_zone_2_x1": { state: "-800.0", attributes: { min: -4860, max: 4860 } },
+      "number.living_radar_zone_2_x2": { state: "1000.0", attributes: { min: -4860, max: 4860 } },
+      "number.living_radar_zone_2_y1": { state: "2500.0", attributes: { min: 0, max: 7560 } },
+      "number.living_radar_zone_2_y2": { state: "4800.0", attributes: { min: 0, max: 7560 } },
+      "number.living_radar_zone_3_x1": { state: "-800.0", attributes: { min: -4860, max: 4860 } },
+      "number.living_radar_zone_3_x2": { state: "1000.0", attributes: { min: -4860, max: 4860 } },
+      "number.living_radar_zone_3_y1": { state: "0.0", attributes: { min: 0, max: 7560 } },
+      "number.living_radar_zone_3_y2": { state: "2500.0", attributes: { min: 0, max: 7560 } },
+      "binary_sensor.living_radar_presence": { state: "on", attributes: { device_class: "occupancy", friendly_name: "Präsenz Presence" } },
+      "sensor.living_radar_target_1_x": { state: "-74.0" },
+      "sensor.living_radar_target_1_y": { state: "3541.0" },
+      "sensor.living_radar_zone_1_all_target_count": { state: "0.0", attributes: { friendly_name: "Präsenz Küche All Target Count" } },
+      "sensor.living_radar_zone_1_moving_target_count": { state: "0.0" },
+      "sensor.living_radar_zone_1_still_target_count": { state: "0.0" },
+      "sensor.living_radar_zone_2_all_target_count": { state: "1.0", attributes: { friendly_name: "Präsenz Zone-2 All Target Count" } },
+      "sensor.living_radar_zone_2_moving_target_count": { state: "0.0" },
+      "sensor.living_radar_zone_2_still_target_count": { state: "1.0" },
+      "sensor.living_radar_zone_3_all_target_count": { state: "0.0", attributes: { friendly_name: "Präsenz Sofa All Target Count" } },
+      "sensor.living_radar_zone_3_moving_target_count": { state: "0.0" },
+      "sensor.living_radar_zone_3_still_target_count": { state: "0.0" },
+      "image.demo_vacuum_map": makeHass().states["image.demo_vacuum_map"],
+    },
+    callLog: [],
+    wsLog: [],
+    inFlight: 0,
+    maxInFlight: 0,
+    async callService(domain, service, data) {
+      this.inFlight++;
+      this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      this.callLog.push({ domain, service, ...data });
+      this.inFlight--;
+    },
+    async callWS(msg) {
+      this.wsLog.push(msg);
+    },
+  };
+  const el4 = new Cls();
+  el4.setConfig({ type: "custom:presence-zone-studio-card", title: "LiveOverview" });
+  el4.hass = h8;
+  const wz = el4._sensorStates["living_radar"];
+  if (!wz || wz.visible !== true) throw new Error(`Expected visible=true default, got ${wz?.visible}`);
+  if (wz.zones[1].name !== "Küche" || wz.zones[1].counterEntityId !== "sensor.living_radar_zone_1_all_target_count") {
+    throw new Error(`Zone 1 heal/HA name mismatch: ${JSON.stringify(wz.zones[1])}`);
+  }
+  if (wz.zones[2].name !== "Schreibtisch" || wz.zones[2].counterEntityId !== "sensor.living_radar_zone_2_all_target_count") {
+    throw new Error(`Zone 2 generic Zone-2 must keep Schreibtisch & heal counter: ${JSON.stringify(wz.zones[2])}`);
+  }
+  if (wz.zones[3].name !== "Sofa") throw new Error(`Zone 3 HA name mismatch: ${wz.zones[3].name}`);
+
+  // Default overview (_selected === null) must render live target T1 and LD2450 visibility checkbox
+  html = el4.shadowRoot.innerHTML;
+  if (!html.includes('id="target-living_radar-1"') || html.includes('data-drag="demo-target"')) {
+    throw new Error("Expected live target #target-living_radar-1 in Overview mode");
+  }
+  if (!html.includes('class="chk-ld-vis" data-ld-vis="living_radar"')) {
+    throw new Error("Expected LD2450 Karte checkbox in Overview list");
+  }
+  const prevSig = el4._renderedSignature;
+  el4.hass = { ...h8, states: { ...h8.states, "sensor.living_radar_target_1_x": { state: "120.0" } } };
+  if (el4._renderedSignature === prevSig) {
+    throw new Error("Expected set hass signature to update when live target moves in Overview mode");
+  }
+
+  // Toggle visible = false hides pin/zones/targets on map and filters under Auf Karte
+  wz.visible = false;
+  el4._overviewFilter = "map";
+  el4._render(true);
+  html = el4.shadowRoot.innerHTML;
+  for (const hidden of ['id="pin-living_radar"', 'id="zone-poly-living_radar-1"', 'id="target-living_radar-1"', 'data-pick="ld2450:living_radar"']) {
+    if (html.includes(hidden)) throw new Error(`Hidden LD2450 must NOT render ${hidden}`);
+  }
+  const exp4 = el4._exportSettingsJson();
+  wz.visible = true;
+  el4._importSettingsJson(exp4);
+  if (el4._sensorStates["living_radar"].visible !== false) throw new Error("Expected visible=false to round-trip via export/import");
+
+  // Upload sequentially + sync HA entity names via callWS
+  const wz2 = el4._sensorStates["living_radar"];
+  wz2.visible = true;
+  el4.hass = h8;
+  el4._selectByKey("ld2450:living_radar");
+  if (!el4.shadowRoot.innerHTML.includes('id="chk-ld-sel-vis"')) throw new Error("Edit panel missing chk-ld-sel-vis");
+  wz2.zones[1].x1 = -2300;
+  wz2.zones[2].y2 = 4900;
+  await el4._uploadToSensor();
+  if (h8.maxInFlight !== 1) throw new Error(`Expected sequential _uploadToSensor (maxInFlight=1), got ${h8.maxInFlight}`);
+  if (h8.callLog.length !== 2 || h8.callLog[0].entity_id !== "number.living_radar_zone_1_x1" || h8.callLog[1].entity_id !== "number.living_radar_zone_2_y2") {
+    throw new Error(`Expected only 2 changed coordinates written, got ${JSON.stringify(h8.callLog)}`);
+  }
+  if (h8.wsLog.length !== 7) {
+    throw new Error(`Expected 7 entity registry renames (2+3+2, skipping unchanged Z1 All & Z3 All), got ${h8.wsLog.length}: ${JSON.stringify(h8.wsLog)}`);
+  }
+  if (!h8.wsLog.some((w) => w.entity_id === "sensor.living_radar_zone_2_all_target_count" && w.name === "Schreibtisch All Target Count")) {
+    throw new Error("Expected Zone 2 All Target Count rename to Schreibtisch All Target Count");
+  }
+  console.log("Assertion 8 (Zone-1/2/3 auto-heal, HA rename via WS, live targets in Overview, & LD2450 visibility toggle): PASSED");
+
+  // 9. Installable card metadata: getConfigForm(), getStubConfig(), window.customCards, & no personal hardcoded strings
+  const form = Cls.getConfigForm();
+  if (!form || !Array.isArray(form.schema) || form.schema.length < 5 || typeof form.computeLabel !== "function") {
+    throw new Error("Expected valid getConfigForm() schema & computeLabel");
+  }
+  const stub = Cls.getStubConfig();
+  if (!stub || !stub.title) throw new Error("Expected valid getStubConfig()");
+  const reg = global.window.customCards.find((c) => c.type === "presence-zone-studio-card");
+  if (!reg || reg.preview !== false) throw new Error("Expected window.customCards entry with preview: false");
+  if (/192\.168\.|homeassistant\.local|token=/i.test(asciiCode)) throw new Error("Personal data must not remain in dist output");
+  console.log("Assertion 9 (Installable card metadata, UI config form, customCards registration, & clean dist): PASSED");
+
+  // 10. eMotion Air device controls, hardware range sync, & Deadzone (Filter) mode
+  const h10 = {
+    entities: {
+      "binary_sensor.demo_switch_bad_occupancy": { device_id: "dev_bad", area_id: "bad" },
+      "switch.demo_switch_bad_radar_enable": { device_id: "dev_bad" },
+      "number.demo_switch_bad_absence_timeout": { device_id: "dev_bad" },
+      "number.demo_switch_bad_trith": { device_id: "dev_bad" },
+      "number.demo_switch_bad_freq": { device_id: "dev_bad" },
+      "binary_sensor.radar_test_presence": { device_id: "dev_radar" },
+      "number.radar_test_max_distance": { device_id: "dev_radar" },
+    },
+    devices: {},
+    areas: { bad: { name: "Bad" } },
+    calls: [],
+    async callService(domain, service, data) {
+      this.calls.push({ domain, service, data });
+    },
+    states: {
+      ...h8.states,
+      "select.living_radar_zone_type": { state: "Disabled", attributes: { options: ["Disabled", "Detection", "Filter"] } },
+      "binary_sensor.demo_switch_bad_occupancy": { state: "off", attributes: { device_class: "occupancy", friendly_name: "Demo Switch Belegung" } },
+      "switch.demo_switch_bad_radar_enable": { state: "unknown", attributes: { friendly_name: "Demo Switch Radar enable" } },
+      "number.demo_switch_bad_absence_timeout": { state: "30", attributes: { min: 0, max: 510, step: 2, unit_of_measurement: "s", friendly_name: "Demo Switch Absence timeout" } },
+      "number.demo_switch_bad_trith": { state: "unknown", attributes: { min: 1, max: 10, step: 1, friendly_name: "Demo Switch Trith" } },
+      "number.demo_switch_bad_freq": { state: "unknown", attributes: { min: 0, max: 4, step: 1, friendly_name: "Demo Switch Freq" } },
+      "binary_sensor.radar_test_presence": { state: "on", attributes: { device_class: "presence", friendly_name: "Radar Test" } },
+      "number.radar_test_max_distance": { state: "3.5", attributes: { min: 0.5, max: 6.0, step: 0.1, unit_of_measurement: "m", friendly_name: "Radar Test Max distance" } },
+    },
+  };
+  const el5 = new Cls();
+  el5.setConfig({ type: "custom:presence-zone-studio-card", title: "DevTest" });
+  el5.hass = h10;
+
+  // 10a. Hardware range sync on simple sensor
+  if (el5._simplePrefs["binary_sensor.radar_test_presence"].rangeMm !== 3500) {
+    throw new Error(`Expected synced rangeMm=3500, got ${el5._simplePrefs["binary_sensor.radar_test_presence"].rangeMm}`);
+  }
+  el5._selectByKey("simple:binary_sensor.radar_test_presence");
+  html = el5.shadowRoot.innerHTML;
+  if (!html.includes("Hardware") || !html.includes('min="500" max="6000"')) {
+    throw new Error("Expected hardware-coupled range slider metadata");
+  }
+  const rMeta = el5._getSimpleRangeMeta("binary_sensor.radar_test_presence");
+  await el5._setNumberEntity(rMeta.entityId, 4.2);
+
+  // 10b. eMotion Air device controls discovery & rendering
+  el5._selectByKey("simple:binary_sensor.demo_switch_bad_occupancy");
+  html = el5.shadowRoot.innerHTML;
+  for (const req of ["Geräte-Einstellungen (4)", "Absence timeout", "Trith", "Freq", "Radar enable", 'data-dev-switch="switch.demo_switch_bad_radar_enable"', 'data-dev-num="number.demo_switch_bad_absence_timeout"']) {
+    if (!html.includes(req)) throw new Error(`eMotion Air edit panel missing ${req}`);
+  }
+  await el5._toggleSwitch("switch.demo_switch_bad_radar_enable");
+  await el5._setNumberEntity("number.demo_switch_bad_trith", 5);
+
+  // 10c. Deadzones (Filter mode) UI + red dashed polygon + select_option
+  el5._selectByKey("ld2450:living_radar");
+  html = el5.shadowRoot.innerHTML;
+  if (!html.includes('id="sel-zone-type"') || !html.includes("Filter (Deadzone / Ausschluss)")) {
+    throw new Error("Expected #sel-zone-type Deadzone selector in LD2450 panel");
+  }
+  await el5._selectOption("select.living_radar_zone_type", "Filter");
+  el5.hass = { ...h10, states: { ...h10.states, "select.living_radar_zone_type": { state: "Filter", attributes: { options: ["Disabled", "Detection", "Filter"] } } } };
+  html = el5.shadowRoot.innerHTML;
+  if (!html.includes('stroke="#ef4444"') || !html.includes("🚫 ")) {
+    throw new Error("Expected red dashed Deadzone polygon and 🚫 label prefix when Filter mode is active");
+  }
+  if (!h10.calls.some((c) => c.domain === "select" && c.service === "select_option" && c.data.option === "Filter")) {
+    throw new Error("Expected select.select_option call for Deadzone Filter mode");
+  }
+  console.log("Assertion 10 (eMotion Air device controls, hardware range sync, & Deadzone Filter mode): PASSED");
+}
+
+runCardTests().catch((err) => { console.error(err); process.exit(1); });
