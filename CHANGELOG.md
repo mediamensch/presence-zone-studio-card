@@ -1,0 +1,21 @@
+# Changelog
+
+Alle nennenswerten Änderungen an der **Presence & Zone Studio Card** werden in dieser Datei dokumentiert.
+
+Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
+
+## [Unreleased]
+
+### Added
+- GitHub Actions Workflow (`validate.yml`) für automatischen Build-, Assertion- und `hacs/action`-Check.
+- GitHub Issue Templates für Bug-Reports und Feature-Requests sowie HACS-Badges & *Open in HACS*-Button in der `README.md`.
+
+## [1.0.0] - 2026-12-04
+
+### Added
+- **Auto-Discovery:** Automatische Erkennung kalibrierter Grundriss-Karten (`calibration_points`), zonenfähiger mmWave-Radare (`zone_N_{x1,x2,y1,y2}`) sowie aller `binary_sensor`-Präsenz- und Bewegungsmelder (`occupancy`, `presence`, `motion`).
+- **2D-Grundriss-Studio:** Direktes Verschieben und Drehen von Sensoren, X-Achsen-Spiegelung, Beam-/Kreis-Darstellung, Zonen-Drag & Drop und Ecken-Skalierung.
+- **ESPHome LD2450 Integration:** Sequenzielles Schreiben geänderter Zonenkoordinaten (`45 ms` Pause) sowie automatische Umbenennung der 3 Zähler-Entitäten pro Zone (`All`, `Moving`, `Still Target Count`) in Home Assistant beim Speichern.
+- **Live-Targets & Sichtbarkeit:** Darstellung aktiver Targets (`T1`–`T3` mit Puls-Ring) im Ansichts- und Bearbeitungsmodus sowie `Karte`-Sichtbarkeits-Checkbox pro Sensor.
+- **Hardware-Kopplung & Deadzones:** Bidirektionale Kegellängen-Kopplung mit Hardware-Reichweiten-Entitäten, Deadzone-Modus (`Filter` via `select.*_zone_type`) und automatische Erkennung zugehöriger Geräte-Einstellungen (`switch`, `select`, `number`, `button`).
+- **Mobile & Portabilität:** Hochkant-Rotation für schmale Bildschirme, UI-Editor (`getConfigForm()` / `getStubConfig()`) und JSON-Export/-Import aller lokalen Platzierungen.

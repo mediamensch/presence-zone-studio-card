@@ -1,5 +1,12 @@
 # Presence & Zone Studio Card
 
+[![GitHub Release](https://img.shields.io/github/v/release/mediamensch/presence-zone-studio-card?style=flat-square)](https://github.com/mediamensch/presence-zone-studio-card/releases)
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg?style=flat-square)](https://github.com/hacs/integration)
+[![Validate Build & HACS](https://img.shields.io/github/actions/workflow/status/mediamensch/presence-zone-studio-card/validate.yml?branch=main&style=flat-square&label=CI%20%26%20HACS)](https://github.com/mediamensch/presence-zone-studio-card/actions/workflows/validate.yml)
+[![License: MIT](https://img.shields.io/github/license/mediamensch/presence-zone-studio-card?style=flat-square)](./LICENSE)
+
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=mediamensch&repository=presence-zone-studio-card&category=plugin)
+
 Interaktive Lovelace Custom Card für Home Assistant zur 2D-Visualisierung von **allen Präsenz- und Bewegungsmeldern** sowie **zonenfähigen mmWave-Radarsensoren** auf kalibrierten Grundrissen (z. B. Staubsauger-Karten oder eigenen Grundrissbildern).
 
 ## Unterstützte Sensoren
@@ -24,10 +31,9 @@ Interaktive Lovelace Custom Card für Home Assistant zur 2D-Visualisierung von *
 
 ### Option 1: HACS (Benutzerdefiniertes Repository)
 
-1. Dieses Unterverzeichnis (`presence-zone-studio-card`) in ein eigenes GitHub-Repository pushen (inkl. `dist/presence-zone-studio-card.js` und `hacs.json`).
-2. In Home Assistant **HACS → Frontend** öffnen und oben rechts über das Drei-Punkte-Menü **Benutzerdefinierte Repositories** wählen.
-3. Repository-URL eintragen und als Typ **Dashboard** (bzw. *Lovelace*) auswählen.
-4. **Presence & Zone Studio Card** installieren und den Browser-Cache neu laden (`Strg+F5`).
+1. Klicke oben auf **„Open in HACS“** *oder* öffne in Home Assistant **HACS → Frontend** und wähle oben rechts über das Drei-Punkte-Menü **Benutzerdefinierte Repositories**.
+2. Trage `https://github.com/mediamensch/presence-zone-studio-card` ein und wähle als Typ **Dashboard** (bzw. *Lovelace*).
+3. **Presence & Zone Studio Card** herunterladen und den Browser-Cache neu laden (`Strg+F5`).
 
 ### Option 2: Manuelle Installation (`/config/www/`)
 

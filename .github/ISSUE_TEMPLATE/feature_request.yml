@@ -1,0 +1,29 @@
+name: Feature Request
+description: Neue Funktion oder Verbesserung für die Presence & Zone Studio Card vorschlagen
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Anwendungsfall / Problem
+      description: Welches Problem soll gelöst werden oder welcher Anwendungsfall fehlt aktuell?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Gewünschte Lösung
+      description: Wie sollte sich die neue Funktion in der Karte oder im Editor verhalten?
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: Sensor- / Hardware-Kontext (optional)
+      description: Betrifft der Vorschlag ein bestimmtes Gerät oder eine bestimmte Integration?
+      placeholder: z. B. Everything Presence Lite, Apollo MTR-1
+    validations:
+      required: false

@@ -1,0 +1,42 @@
+name: Validate Build & HACS
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  release:
+    types:
+      - published
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: Build & Card Assertions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run build and assertions
+        run: node scripts/build.js
+
+      - name: Verify dist bundle is in sync
+        run: git diff --exit-code dist/presence-zone-studio-card.js
+
+  hacs-validation:
+    name: HACS Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate with HACS Action
+        uses: hacs/action@main
+        with:
+          category: plugin
