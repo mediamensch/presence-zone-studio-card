@@ -493,6 +493,42 @@ async function runCardTests() {
     throw new Error("Expected select.select_option call for Deadzone Filter mode");
   }
   console.log("Assertion 10 (eMotion Air device controls, hardware range sync, & Deadzone Filter mode): PASSED");
+
+  // 11. Overview .simple-list scrollTop is preserved across live re-renders
+  const mockListOld = { scrollTop: 142, addEventListener: () => {} };
+  const mockListNew = { scrollTop: 0, addEventListener: () => {} };
+  let qCount = 0;
+  el5._selectByKey("");
+  el5.shadowRoot.querySelector = (sel) => {
+    if (sel !== ".simple-list") return null;
+    qCount++;
+    return qCount === 1 ? mockListOld : mockListNew;
+  };
+  el5._render(false);
+  if (el5._overviewScrollTop !== 142 || mockListNew.scrollTop !== 142) {
+    throw new Error(`Expected .simple-list scrollTop=142 preserved, got saved=${el5._overviewScrollTop}, restored=${mockListNew.scrollTop}`);
+  }
+  console.log("Assertion 11 (Overview .simple-list scroll position preserved across re-renders): PASSED");
+
+  // 12. Focused form fields defer live hass re-renders until blur/render
+  el5.shadowRoot.innerHTML = "KEEP_SENTINEL";
+  el5.shadowRoot.activeElement = { tagName: "INPUT", type: "text", id: "inp-simple-label" };
+  el5.hass = {
+    ...h10,
+    states: {
+      ...h10.states,
+      "sensor.living_radar_target_1_x": { state: "250.0" },
+    },
+  };
+  if (el5.shadowRoot.innerHTML !== "KEEP_SENTINEL" || el5._pendingHassRender !== true) {
+    throw new Error("Expected live hass update to defer re-render while text input is focused");
+  }
+  el5.shadowRoot.activeElement = null;
+  el5._render(false);
+  if (el5._pendingHassRender !== false || el5.shadowRoot.innerHTML === "KEEP_SENTINEL") {
+    throw new Error("Expected deferred render to clear _pendingHassRender and update DOM after blur");
+  }
+  console.log("Assertion 12 (Focused input defers live hass re-render without losing focus): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });

@@ -6,6 +6,12 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-04
+
+### Fixed
+- **Live-Übersicht Scroll-Position:** Die Scroll-Position der Sensorliste (`.simple-list`) bleibt bei automatischen Live-`hass`-Updates nun stabil erhalten und springt nicht mehr an den Anfang zurück (beim Wechsel der Filter-Tabs wird sauber zurückgesetzt).
+- **Fokus-Schutz bei Eingabefeldern:** Während ein Text-, Zahlen- oder Bereichsfeld, ein `<textarea>` oder ein `<select>` fokussiert ist (z. B. *Name auf der Karte*, *Zonenname* oder Geräte-Parameter), werden Live-`hass`-Re-Renders zurückgestellt und erst beim Verlassen des Feldes (`focusout`) sauber nachgeholt.
+
 ### Added
 - GitHub Actions Workflow (`validate.yml`) für automatischen Build-, Assertion- und `hacs/action`-Check.
 - GitHub Issue Templates für Bug-Reports und Feature-Requests sowie HACS-Badges & *Open in HACS*-Button in der `README.md`.

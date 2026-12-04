@@ -1,6 +1,6 @@
 {
   "name": "presence-zone-studio-card",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Interactive 2D presence, beam & zone studio card for mmWave radar, presence & motion sensors in Home Assistant",
   "main": "dist/presence-zone-studio-card.js",
   "license": "MIT",

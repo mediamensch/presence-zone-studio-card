@@ -1,5 +1,5 @@
 const CARD_TAG = "presence-zone-studio-card";
-const CARD_VERSION = "1.0.0";
+const CARD_VERSION = "1.0.1";
 const STORAGE_PREFIX = "presence_zone_studio_v1:";
 const SIMPLE_STORAGE_KEY = "presence_zone_studio_simple_v1";
 const GLOBAL_STORAGE_KEY = "presence_zone_studio_global_v1";
@@ -104,6 +104,16 @@ class PresenceZoneStudioCard extends HTMLElement {
     this._statusMsg = null;
     this._statusTimer = null;
     this._renderedSignature = "";
+    this._overviewScrollTop = 0;
+    this._pendingHassRender = false;
+    this.shadowRoot?.addEventListener?.("focusout", () => {
+      setTimeout(() => {
+        if (this._pendingHassRender && !this._isEditingFormField()) {
+          this._pendingHassRender = false;
+          this._render(false);
+        }
+      }, 0);
+    });
     this._resizeTimer = null;
     this._lastCompact = typeof window !== "undefined" ? window.innerWidth <= 720 : false;
     this._boundPointerMove = (e) => this._onPointerMove(e);
@@ -283,12 +293,27 @@ class PresenceZoneStudioCard extends HTMLElement {
       const sig = sigParts.join("|");
       if (!prevHass || sig !== this._renderedSignature) {
         this._renderedSignature = sig;
-        if (prevHass && this.shadowRoot?.activeElement?.id === "txt-import") return;
+        if (prevHass && this._isEditingFormField()) {
+          this._pendingHassRender = true;
+          return;
+        }
         this._render(false);
       }
     } catch (err) {
       this._renderError("set hass", err);
     }
+  }
+
+  _isEditingFormField() {
+    const ae = this.shadowRoot?.activeElement;
+    if (!ae) return false;
+    const tag = (ae.tagName || "").toUpperCase();
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (tag === "INPUT") {
+      const t = (ae.type || "text").toLowerCase();
+      return t !== "checkbox" && t !== "radio" && t !== "button" && t !== "submit";
+    }
+    return false;
   }
 
   _getSelectedKey() {
@@ -2057,6 +2082,7 @@ class PresenceZoneStudioCard extends HTMLElement {
 
   _render(force) {
     if (!this.shadowRoot) return;
+    this._pendingHassRender = false;
     try {
       const title = this._config.title || "Präsenz & Zonen";
       if (!this._sensorOrder.length && !this._simpleOrder.length) {
@@ -2128,6 +2154,9 @@ class PresenceZoneStudioCard extends HTMLElement {
         if (this._overviewFilter === "map") return Boolean(pref?.visible);
         return true;
       });
+
+      const prevList = this.shadowRoot.querySelector(".simple-list");
+      if (prevList) this._overviewScrollTop = prevList.scrollTop;
 
       this.shadowRoot.innerHTML = `
         <style>
@@ -2480,6 +2509,9 @@ class PresenceZoneStudioCard extends HTMLElement {
           </div>
         </ha-card>`;
 
+      const nextList = this.shadowRoot.querySelector(".simple-list");
+      if (nextList && this._overviewScrollTop > 0) nextList.scrollTop = this._overviewScrollTop;
+
       this._wireEvents();
     } catch (err) {
       this._renderError("render", err);
@@ -2606,7 +2638,8 @@ class PresenceZoneStudioCard extends HTMLElement {
         onAll("[data-dev-btn]", "click", (b) => this._pressButton(b.getAttribute("data-dev-btn")));
       }
 
-      onAll("[data-ofilter]", "click", (b) => { this._overviewFilter = b.getAttribute("data-ofilter"); this._render(true); });
+      onAll("[data-ofilter]", "click", (b) => { this._overviewFilter = b.getAttribute("data-ofilter"); this._overviewScrollTop = 0; this._render(true); });
+      on(".simple-list", "scroll", (e) => { this._overviewScrollTop = e.target.scrollTop; }, { passive: true });
       on("#btn-toggle-transfer", "click", () => { this._showTransfer = !this._showTransfer; this._render(true); });
       on("#btn-transfer-close", "click", () => { this._showTransfer = false; this._render(true); });
       on("#btn-export-copy", "click", () => this._copyExportText());
