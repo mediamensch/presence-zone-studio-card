@@ -152,6 +152,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         { name: "background_opacity", selector: { number: { min: 0.2, max: 1, step: 0.02, mode: "slider" } } },
         { name: "hide_room_labels", selector: { boolean: {} } },
         { name: "hide_sidebar", selector: { boolean: {} } },
+        { name: "exclude_entities", selector: { entity: { domain: "binary_sensor", multiple: true } } },
       ],
       computeLabel: (schema) => ({
         title: "Kartentitel",
@@ -161,6 +162,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         background_opacity: "Deckkraft Hintergrund",
         hide_room_labels: "Raum-Labels der Karte ausblenden",
         hide_sidebar: "Rechte Seitenleiste ausblenden",
+        exclude_entities: "Ausgeschlossene Sensoren / Helfer",
       }[schema.name] || schema.name),
     };
   }
@@ -180,7 +182,13 @@ class PresenceZoneStudioCard extends HTMLElement {
         this._sidebarHidden = nextHide;
         this._configInitialized = true;
       }
-      this._render(true);
+      if (this._hass) {
+        this._renderedUiSignature = "";
+        this._renderedSignature = "";
+        this.hass = this._hass;
+      } else {
+        this._render(true);
+      }
     } catch (err) {
       this._renderError("setConfig", err);
     }
@@ -397,11 +405,12 @@ class PresenceZoneStudioCard extends HTMLElement {
         mapOpacity: typeof parsed.mapOpacity === "number" && parsed.mapOpacity >= 0.4 ? clamp(parsed.mapOpacity, 0.4, 1) : 0.85,
         zoomRoomId: parsed.zoomRoomId || "all",
         mapEntityId: parsed.mapEntityId || "",
+        ignoredEntities: Array.isArray(parsed.ignoredEntities) ? parsed.ignoredEntities.filter((v) => typeof v === "string" && v.trim()) : [],
       };
     } catch {
       return {
         showBeams: true,
-        orientation: "auto", mapOpacity: 0.85, zoomRoomId: "all", mapEntityId: "",
+        orientation: "auto", mapOpacity: 0.85, zoomRoomId: "all", mapEntityId: "", ignoredEntities: [],
       };
     }
   }
@@ -511,6 +520,9 @@ class PresenceZoneStudioCard extends HTMLElement {
       if (g.orientation === "auto" || g.orientation === "portrait" || g.orientation === "landscape") this._globalPrefs.orientation = g.orientation;
       if (isNum(g.mapOpacity)) this._globalPrefs.mapOpacity = clamp(g.mapOpacity, 0.1, 1);
       if (isStr(g.zoomRoomId)) this._globalPrefs.zoomRoomId = g.zoomRoomId;
+      if (Array.isArray(g.ignoredEntities)) {
+        this._globalPrefs.ignoredEntities = g.ignoredEntities.filter((v) => isStr(v) && v.trim()).slice(0, 200);
+      }
       if (isStr(g.mapEntityId)) {
         this._globalPrefs.mapEntityId = g.mapEntityId;
         if (g.mapEntityId && this._maps[g.mapEntityId]) {
@@ -623,13 +635,53 @@ class PresenceZoneStudioCard extends HTMLElement {
     this._setStatus("Backup-Datei (.json) heruntergeladen.");
   }
 
+  _getExcludedSet() {
+    const set = new Set();
+    const cfgEx = this._config?.exclude_entities;
+    if (Array.isArray(cfgEx)) {
+      for (const e of cfgEx) if (typeof e === "string" && e.trim()) set.add(e.trim());
+    }
+    const locEx = this._globalPrefs?.ignoredEntities;
+    if (Array.isArray(locEx)) {
+      for (const e of locEx) if (typeof e === "string" && e.trim()) set.add(e.trim());
+    }
+    return set;
+  }
+
+  _ignoreEntity(entityId) {
+    if (!entityId) return;
+    const list = Array.isArray(this._globalPrefs.ignoredEntities) ? [...this._globalPrefs.ignoredEntities] : [];
+    if (!list.includes(entityId)) list.push(entityId);
+    this._globalPrefs.ignoredEntities = list;
+    this._saveGlobalPrefs();
+    this._selected = null;
+    this._placeMode = null;
+    this._renderedUiSignature = "";
+    this._renderedSignature = "";
+    if (this._hass) this.hass = this._hass;
+    else this._render(true);
+    this._setStatus(`Sensor ausgeblendet (${entityId}).`);
+  }
+
+  _restoreIgnoredEntities() {
+    this._globalPrefs.ignoredEntities = [];
+    this._saveGlobalPrefs();
+    this._renderedUiSignature = "";
+    this._renderedSignature = "";
+    if (this._hass) this.hass = this._hass;
+    else this._render(true);
+    this._setStatus("Alle lokal ignorierten Sensoren wiederhergestellt.");
+  }
+
   _discoverSensors(states) {
     const sensors = {};
+    const userExcluded = this._getExcludedSet();
     const zoneRe = /^number\.([a-z0-9_]+)_zone_(\d+)_(x1|y1|x2|y2)$/;
     for (const [entityId, st] of Object.entries(states)) {
       const m = entityId.match(zoneRe);
       if (!m) continue;
       const prefix = m[1];
+      if (userExcluded.has(`binary_sensor.${prefix}_presence`) || userExcluded.has(prefix)) continue;
       const idx = Number(m[2]);
       const coord = m[3];
       if (!sensors[prefix]) {
@@ -708,6 +760,7 @@ class PresenceZoneStudioCard extends HTMLElement {
   }
 
   _discoverSimpleSensors(states, zonePrefixes, hass) {
+    const userExcluded = this._getExcludedSet();
     const excludedBinary = new Set();
     for (const p of zonePrefixes) {
       excludedBinary.add(`binary_sensor.${p}_presence`);
@@ -718,7 +771,7 @@ class PresenceZoneStudioCard extends HTMLElement {
     const sensors = {};
     for (const [eid, st] of Object.entries(states)) {
       if (!eid.startsWith("binary_sensor.")) continue;
-      if (excludedBinary.has(eid)) continue;
+      if (excludedBinary.has(eid) || userExcluded.has(eid)) continue;
       const dc = st.attributes?.device_class || "";
       if (dc !== "motion" && dc !== "occupancy" && dc !== "presence") continue;
 
@@ -2348,6 +2401,7 @@ class PresenceZoneStudioCard extends HTMLElement {
                     <button id="btn-demo" class="${this._demoMode ? "active" : ""}">${this._demoMode ? "Demo: AN" : "Demo: AUS"}</button>
                     <button id="btn-reload">Laden</button>
                     <button id="btn-upload" class="primary">Speichern</button>
+                    <button id="btn-ignore-sel" class="warn" title="Sensor aus Liste und Karte ausblenden">Ignorieren</button>
                     <button id="btn-back-view" class="mla">Zurück</button>
                   </div>
                   <div class="field"><label>Name auf der Karte</label><input id="inp-ld-label" type="text" value="${escHtml(typeof draft.mapLabel === "string" ? draft.mapLabel : s.label)}" placeholder="Leer = ohne Text auf Karte" /></div>
@@ -2418,6 +2472,7 @@ class PresenceZoneStudioCard extends HTMLElement {
                   <h3>Melder bearbeiten (${selSimple.kind === "motion" ? "Bewegung" : "Präsenz"})</h3>
                   <div class="rf mb8">
                     ${viewCfg.mode === "map" ? `<button id="btn-place-sel" class="${this._placeMode ? "active" : ""}">${this._placeMode ? "Abbrechen" : "📍 Platzieren"}</button>` : ""}
+                    <button id="btn-ignore-sel" class="warn" title="Sensor aus Liste und Karte ausblenden">Ignorieren</button>
                     <button id="btn-back-view" class="mla">Zurück zur Übersicht</button>
                   </div>
                   <div class="field"><label>Name auf der Karte</label><input id="inp-simple-label" type="text" value="${escHtml(selSimplePref.label)}" placeholder="Leer = ohne Text auf Karte" /></div>
@@ -2504,6 +2559,7 @@ class PresenceZoneStudioCard extends HTMLElement {
                     <button data-ofilter="all" class="${this._overviewFilter === "all" ? "active" : ""}">Alle (${totalCount})</button>
                     <button data-ofilter="on" class="${this._overviewFilter === "on" ? "active" : ""}">Aktiv (${totalActiveCount})</button>
                     <button data-ofilter="map" class="${this._overviewFilter === "map" ? "active" : ""}">Auf Karte</button>
+                    ${(this._globalPrefs.ignoredEntities?.length || 0) > 0 ? `<button id="btn-restore-ignored" class="mla">Ignorierte (${this._globalPrefs.ignoredEntities.length})</button>` : ""}
                   </div>
                   <div class="simple-list">
                     ${this._sensorOrder.filter((p) => {
@@ -2588,6 +2644,8 @@ class PresenceZoneStudioCard extends HTMLElement {
       }, { passive: false });
 
       on("#btn-toggle-sidebar", "click", () => this._toggleSidebar());
+      on("#btn-ignore-sel", "click", () => this._ignoreEntity(selSimpleId || (selLd ? `binary_sensor.${selLd}_presence` : "")));
+      on("#btn-restore-ignored", "click", () => this._restoreIgnoredEntities());
       onAll("[data-pick]", "click", (b) => this._selectByKey(b.getAttribute("data-pick")));
       on("#btn-back-view", "click", () => this._selectByKey(""));
 

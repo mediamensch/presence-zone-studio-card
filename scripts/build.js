@@ -634,6 +634,37 @@ async function runCardTests() {
     throw new Error("Expected _toggleSidebar() to restore sidebar");
   }
   console.log("Assertion 15 (Issue #1: hide_sidebar config & live sidebar toggle): PASSED");
+
+  // 16. Issue #2: exclude_entities config & UI ignore/restore
+  if (!form.schema.some((f) => f.name === "exclude_entities")) {
+    throw new Error("Expected exclude_entities in getConfigForm().schema");
+  }
+  const exEl = new Cls();
+  exEl.setConfig({
+    type: "custom:presence-zone-studio-card",
+    title: "ExcludeTest",
+    exclude_entities: ["binary_sensor.echo_wohnzimmer_bewegung"],
+  });
+  exEl.hass = makeHass();
+  if (exEl._simpleOrder.includes("binary_sensor.echo_wohnzimmer_bewegung") || exEl.shadowRoot.innerHTML.includes("binary_sensor.echo_wohnzimmer_bewegung")) {
+    throw new Error("Expected exclude_entities to remove sensor from discovery and DOM");
+  }
+  exEl._selectByKey("simple:binary_sensor.bewegungsmelder_bad_occupancy");
+  if (!exEl.shadowRoot.innerHTML.includes('id="btn-ignore-sel"')) {
+    throw new Error("Expected Ignorieren button in sensor edit panel");
+  }
+  exEl._ignoreEntity("binary_sensor.bewegungsmelder_bad_occupancy");
+  if (exEl._simpleOrder.includes("binary_sensor.bewegungsmelder_bad_occupancy") || exEl._selected !== null) {
+    throw new Error("Expected _ignoreEntity() to remove sensor and return to overview");
+  }
+  if (!exEl.shadowRoot.innerHTML.includes('id="btn-restore-ignored"') || !exEl.shadowRoot.innerHTML.includes("Ignorierte (1)")) {
+    throw new Error("Expected restore ignored button with count 1");
+  }
+  exEl._restoreIgnoredEntities();
+  if (!exEl._simpleOrder.includes("binary_sensor.bewegungsmelder_bad_occupancy") || exEl._simpleOrder.includes("binary_sensor.echo_wohnzimmer_bewegung")) {
+    throw new Error("Expected _restoreIgnoredEntities() to restore UI-ignored sensor while keeping config-excluded sensor hidden");
+  }
+  console.log("Assertion 16 (Issue #2: exclude_entities config & UI ignore/restore): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });
