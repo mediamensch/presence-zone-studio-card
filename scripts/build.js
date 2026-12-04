@@ -539,6 +539,7 @@ async function runCardTests() {
     ...h10,
     states: {
       ...h10.states,
+      "binary_sensor.radar_test_presence": { state: "off", attributes: { device_class: "presence", friendly_name: "Radar Test" } },
       "sensor.living_radar_target_1_x": { state: "250.0" },
     },
   };
@@ -551,6 +552,23 @@ async function runCardTests() {
     throw new Error("Expected deferred render to clear _pendingHassRender and update DOM after blur");
   }
   console.log("Assertion 12 (Focused input defers live hass re-render without losing focus): PASSED");
+
+  // 13. Live target-only hass updates patch #floor-svg without rebuilding shadowRoot.innerHTML
+  el5._selectByKey("");
+  const mockSvg = { innerHTML: "" };
+  el5.shadowRoot.innerHTML = "DOM_INTACT_SENTINEL";
+  el5.shadowRoot.querySelector = (sel) => (sel === "#floor-svg" ? mockSvg : null);
+  el5.hass = {
+    ...el5._hass,
+    states: {
+      ...el5._hass.states,
+      "sensor.living_radar_target_1_x": { state: "480.0" },
+    },
+  };
+  if (el5.shadowRoot.innerHTML !== "DOM_INTACT_SENTINEL" || !mockSvg.innerHTML.includes('id="target-living_radar-1"')) {
+    throw new Error("Expected target-only hass update to patch #floor-svg without replacing shadowRoot.innerHTML");
+  }
+  console.log("Assertion 13 (Live target-only hass update patches SVG without destroying scroll container): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });

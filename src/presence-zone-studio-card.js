@@ -1,5 +1,5 @@
 const CARD_TAG = "presence-zone-studio-card";
-const CARD_VERSION = "1.0.1";
+const CARD_VERSION = "1.0.2";
 const STORAGE_PREFIX = "presence_zone_studio_v1:";
 const SIMPLE_STORAGE_KEY = "presence_zone_studio_simple_v1";
 const GLOBAL_STORAGE_KEY = "presence_zone_studio_global_v1";
@@ -104,6 +104,7 @@ class PresenceZoneStudioCard extends HTMLElement {
     this._statusMsg = null;
     this._statusTimer = null;
     this._renderedSignature = "";
+    this._renderedUiSignature = "";
     this._overviewScrollTop = 0;
     this._pendingHassRender = false;
     this.shadowRoot?.addEventListener?.("focusout", () => {
@@ -239,20 +240,25 @@ class PresenceZoneStudioCard extends HTMLElement {
 
       if (this._drag || this._pinch) return;
 
-      const sigParts = [
+      const uiParts = [
         this._sensorOrder.join(","),
         this._getSelectedKey(),
         this._activeMapId || "",
         this._activeMapId && this._maps[this._activeMapId] ? (this._maps[this._activeMapId].pictureUrl || "") : "",
       ];
+      const targetParts = [];
 
       for (const p of this._sensorOrder) {
         const ps = this._sensors[p];
         const st = hass.states[`binary_sensor.${p}_presence`];
-        sigParts.push(st ? `${p}:${st.state}` : `${p}:?`);
-        for (const id of [...ps.targetEntityIds, ...ps.counterEntityIds]) {
+        uiParts.push(st ? `${p}:${st.state}` : `${p}:?`);
+        for (const id of ps.counterEntityIds) {
           const cst = hass.states[id];
-          sigParts.push(cst ? `${id}:${cst.state}` : `${id}:?`);
+          uiParts.push(cst ? `${id}:${cst.state}` : `${id}:?`);
+        }
+        for (const id of ps.targetEntityIds) {
+          const tst = hass.states[id];
+          targetParts.push(tst ? `${id}:${tst.state}` : `${id}:?`);
         }
       }
 
@@ -268,7 +274,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         ].filter(Boolean);
         for (const id of watchIds) {
           const st = hass.states[id];
-          sigParts.push(st ? `${id}:${st.state}` : `${id}:?`);
+          uiParts.push(st ? `${id}:${st.state}` : `${id}:?`);
         }
       }
 
@@ -276,22 +282,30 @@ class PresenceZoneStudioCard extends HTMLElement {
       if (selSimpleId && this._simpleSensors[selSimpleId]?.controls) {
         for (const c of this._simpleSensors[selSimpleId].controls) {
           const cst = hass.states[c.entityId];
-          sigParts.push(cst ? `${c.entityId}:${cst.state}` : `${c.entityId}:?`);
+          uiParts.push(cst ? `${c.entityId}:${cst.state}` : `${c.entityId}:?`);
         }
       }
 
       for (const eid of this._simpleOrder) {
         const st = hass.states[eid];
-        sigParts.push(st ? `${eid}:${st.state}` : `${eid}:?`);
+        uiParts.push(st ? `${eid}:${st.state}` : `${eid}:?`);
         const rId = this._simpleSensors[eid]?.rangeEntityId;
         if (rId) {
           const rst = hass.states[rId];
-          sigParts.push(rst ? `${rId}:${rst.state}` : `${rId}:?`);
+          uiParts.push(rst ? `${rId}:${rst.state}` : `${rId}:?`);
         }
       }
 
-      const sig = sigParts.join("|");
+      const uiSig = uiParts.join("|");
+      const sig = targetParts.length ? `${uiSig}||${targetParts.join("|")}` : uiSig;
+      if (prevHass && uiSig === this._renderedUiSignature && sig !== this._renderedSignature) {
+        this._renderedSignature = sig;
+        const svgEl = this.shadowRoot?.querySelector?.("#floor-svg");
+        if (svgEl) svgEl.innerHTML = this._buildSvgContent(this._getViewConfig());
+        return;
+      }
       if (!prevHass || sig !== this._renderedSignature) {
+        this._renderedUiSignature = uiSig;
         this._renderedSignature = sig;
         if (prevHass && this._isEditingFormField()) {
           this._pendingHassRender = true;
@@ -2156,7 +2170,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       });
 
       const prevList = this.shadowRoot.querySelector(".simple-list");
-      if (prevList) this._overviewScrollTop = prevList.scrollTop;
+      if (prevList && prevList.scrollTop > 0) this._overviewScrollTop = prevList.scrollTop;
 
       this.shadowRoot.innerHTML = `
         <style>
@@ -2167,6 +2181,7 @@ class PresenceZoneStudioCard extends HTMLElement {
           .header,.title-row,.rf{display:flex;align-items:center;flex-wrap:wrap;}
           .header{justify-content:space-between;gap:8px;margin-bottom:10px;}
           .title-row{gap:8px;}
+          .card-logo{width:26px;height:26px;flex-shrink:0;display:block;border-radius:7px;}
           .title{font-size:1.08rem;font-weight:700;margin:0;}
           .badge{padding:2px 9px;border-radius:999px;font-size:0.74rem;font-weight:600;}
           .badge-online{background:rgba(16,185,129,0.18);color:#34d399;border:1px solid rgba(16,185,129,0.4);}
@@ -2242,6 +2257,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         <ha-card>
           <div class="header">
             <div class="title-row">
+              <svg class="card-logo" viewBox="0 0 64 64" aria-hidden="true"><rect x="2" y="2" width="60" height="60" rx="14" fill="#0b1929" stroke="#1e3a5f" stroke-width="2"/><circle cx="32" cy="34" r="17" fill="none" stroke="#0891b2" stroke-width="1.5" opacity="0.7"/><circle cx="32" cy="34" r="12" fill="none" stroke="#06b6d4" stroke-width="1.5" stroke-dasharray="3 2.5" opacity="0.8"/><circle cx="32" cy="34" r="6" fill="none" stroke="#22d3ee" stroke-width="1.8"/><path d="M13 28 L32 13 L51 28 M18 24 V50 H46 V24 M18 34 H26 M38 34 H46 M32 40 V50" fill="none" stroke="#f8fafc" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="34" r="2.6" fill="#ffffff" stroke="#06b6d4" stroke-width="1.6"/><circle cx="32" cy="13" r="2.2" fill="#00e5ff"/><circle cx="18" cy="50" r="2.2" fill="#00e5ff"/><circle cx="46" cy="50" r="2.2" fill="#00e5ff"/></svg>
               <h2 class="title">${escHtml(title)}</h2>
               <span class="badge badge-simple">Aktiv: ${totalActiveCount} / ${totalCount}</span>
               ${s ? `<span class="badge ${online ? "badge-online" : "badge-offline"}">${online ? "Zonen Online" : "Offline (Entwurf)"}</span>` : ""}
@@ -2509,8 +2525,12 @@ class PresenceZoneStudioCard extends HTMLElement {
           </div>
         </ha-card>`;
 
-      const nextList = this.shadowRoot.querySelector(".simple-list");
-      if (nextList && this._overviewScrollTop > 0) nextList.scrollTop = this._overviewScrollTop;
+      const restoreScroll = () => {
+        const l = this.shadowRoot?.querySelector(".simple-list");
+        if (l && this._overviewScrollTop > 0) l.scrollTop = this._overviewScrollTop;
+      };
+      restoreScroll();
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(restoreScroll);
 
       this._wireEvents();
     } catch (err) {

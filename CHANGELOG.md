@@ -6,6 +6,16 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-04
+
+### Fixed
+- **SVG-Only Fast-Path für Live-Targets (`T1`–`T3`):** Bewegungen von Radar-Targets aktualisieren ausschließlich `#floor-svg.innerHTML`, ohne die rechte Seitenleiste (`.simple-list`) neu aufzubauen – kein Scroll-Springen mehr während des Scrollens.
+- **Scroll-Wiederherstellung nach Layout (`requestAnimationFrame`):** Bei echten Sensor-Statuswechseln (`on`/`off`) wird `scrollTop` zusätzlich im nächsten `requestAnimationFrame` nach dem Shadow-DOM-Layout wiederhergestellt.
+
+### Added
+- Offizielles Karten-Logo (`assets/icon.png`, `assets/icon@2x.png`), Logo-Header in der `README.md` und passendes Inline-SVG-Mini-Logo im Card-Header.
+- Automatische Synchronisierung des `README.md`-Release-Badges mit `CARD_VERSION` und `package.json` in `scripts/build.js` & CI.
+
 ## [1.0.1] - 2026-12-04
 
 ### Fixed
