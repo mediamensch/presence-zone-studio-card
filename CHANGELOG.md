@@ -1,48 +1,48 @@
 # Changelog
 
-Alle nennenswerten Änderungen an der **Presence & Zone Studio Card** werden in dieser Datei dokumentiert.
+All notable changes to **Presence & Zone Studio Card** are documented in this file.
 
-Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
 ## [1.0.3] - 2026-12-04
 
 ### Changed
-- **Natives Home-Assistant-Theme:** Hartcodierte blaue Panel-Hintergründe (`.canvas-panel`, `.box`, `.simple-row`, `.zone-tab`, `#floor-svg`, Inputs/Buttons) durch native HA-Theme-Variablen (`--ha-card-background`, `--secondary-background-color`, `--primary-background-color`, `--divider-color`, `--primary-text-color`, `--secondary-text-color`) ersetzt – passt sich automatisch an jedes Light-, Dark- oder Custom-Theme an.
+- **Native Home Assistant Theme:** Replaced hardcoded blue panel backgrounds (`.canvas-panel`, `.box`, `.simple-row`, `.zone-tab`, `#floor-svg`, inputs/buttons) with native HA theme CSS variables (`--ha-card-background`, `--secondary-background-color`, `--primary-background-color`, `--divider-color`, `--primary-text-color`, `--secondary-text-color`) so the card adapts automatically to any Light, Dark, or custom theme.
 
 ### Security
-- **Defense-in-Depth Härtungen:** `escHtml()` maskiert nun auch einfache Anführungszeichen (`'`), `_importSettingsJson()` filtert Prototype-Pollution-Keys (`__proto__`, `constructor`, `prototype`), und `background_image` / Farbwerte werden auf sichere URL-Schemata bzw. gültige Hex-Farben geprüft.
+- **Defense-in-Depth Hardening:** `escHtml()` now also escapes single quotes (`'`), `_importSettingsJson()` filters prototype-pollution keys (`__proto__`, `constructor`, `prototype`), and `background_image` / color values are validated against safe URL schemes and hex color formats.
 
 ### Fixed
-- **YAML-Doku:** `"y":` im `background_rect`-Beispiel der `README.md` in Anführungszeichen gesetzt (verhindert automatische Umwandlung zu `'true':` im HA YAML-1.1-Editor).
+- **YAML Documentation:** Quoted `"y":` in the `README.md` `background_rect` example to prevent Home Assistant's YAML 1.1 editor from converting it to `'true':`.
 
 ## [1.0.2] - 2026-12-04
 
 ### Fixed
-- **SVG-Only Fast-Path für Live-Targets (`T1`–`T3`):** Bewegungen von Radar-Targets aktualisieren ausschließlich `#floor-svg.innerHTML`, ohne die rechte Seitenleiste (`.simple-list`) neu aufzubauen – kein Scroll-Springen mehr während des Scrollens.
-- **Scroll-Wiederherstellung nach Layout (`requestAnimationFrame`):** Bei echten Sensor-Statuswechseln (`on`/`off`) wird `scrollTop` zusätzlich im nächsten `requestAnimationFrame` nach dem Shadow-DOM-Layout wiederhergestellt.
+- **SVG-Only Live Target Fast Path (`T1`–`T3`):** Radar target movements now update only `#floor-svg.innerHTML` without rebuilding the `.simple-list` sidebar, eliminating scroll jumps during live updates.
+- **Post-Layout Scroll Restoration (`requestAnimationFrame`):** On actual sensor state changes (`on`/`off`), `scrollTop` is additionally restored in the next `requestAnimationFrame` after Shadow DOM layout.
 
 ### Added
-- Offizielles Karten-Logo (`assets/icon.png`, `assets/icon@2x.png`), Logo-Header in der `README.md` und passendes Inline-SVG-Mini-Logo im Card-Header.
-- Automatische Synchronisierung des `README.md`-Release-Badges mit `CARD_VERSION` und `package.json` in `scripts/build.js` & CI.
+- Official card logo assets (`assets/icon.png`, `assets/icon@2x.png`), logo header in `README.md`, and a crisp inline SVG mini-logo in the card header.
+- Automatic syncing of the `README.md` release badge with `CARD_VERSION` and `package.json` in `scripts/build.js` and CI.
 
 ## [1.0.1] - 2026-12-04
 
 ### Fixed
-- **Live-Übersicht Scroll-Position:** Die Scroll-Position der Sensorliste (`.simple-list`) bleibt bei automatischen Live-`hass`-Updates nun stabil erhalten und springt nicht mehr an den Anfang zurück (beim Wechsel der Filter-Tabs wird sauber zurückgesetzt).
-- **Fokus-Schutz bei Eingabefeldern:** Während ein Text-, Zahlen- oder Bereichsfeld, ein `<textarea>` oder ein `<select>` fokussiert ist (z. B. *Name auf der Karte*, *Zonenname* oder Geräte-Parameter), werden Live-`hass`-Re-Renders zurückgestellt und erst beim Verlassen des Feldes (`focusout`) sauber nachgeholt.
+- **Overview Scroll Position:** Preserved the `.simple-list` scroll position across live `hass` updates (resetting cleanly when switching filter tabs).
+- **Focused Input Protection:** Deferred live `hass` re-renders while any text, number, range, textarea, or select field has focus, flushing pending updates on `focusout`.
 
 ### Added
-- GitHub Actions Workflow (`validate.yml`) für automatischen Build-, Assertion- und `hacs/action`-Check.
-- GitHub Issue Templates für Bug-Reports und Feature-Requests sowie HACS-Badges & *Open in HACS*-Button in der `README.md`.
+- GitHub Actions workflow (`validate.yml`) for automated build, assertion, and `hacs/action` validation.
+- GitHub issue templates for bug reports and feature requests, plus HACS badges and the *Open in HACS* button in `README.md`.
 
 ## [1.0.0] - 2026-12-04
 
 ### Added
-- **Auto-Discovery:** Automatische Erkennung kalibrierter Grundriss-Karten (`calibration_points`), zonenfähiger mmWave-Radare (`zone_N_{x1,x2,y1,y2}`) sowie aller `binary_sensor`-Präsenz- und Bewegungsmelder (`occupancy`, `presence`, `motion`).
-- **2D-Grundriss-Studio:** Direktes Verschieben und Drehen von Sensoren, X-Achsen-Spiegelung, Beam-/Kreis-Darstellung, Zonen-Drag & Drop und Ecken-Skalierung.
-- **ESPHome LD2450 Integration:** Sequenzielles Schreiben geänderter Zonenkoordinaten (`45 ms` Pause) sowie automatische Umbenennung der 3 Zähler-Entitäten pro Zone (`All`, `Moving`, `Still Target Count`) in Home Assistant beim Speichern.
-- **Live-Targets & Sichtbarkeit:** Darstellung aktiver Targets (`T1`–`T3` mit Puls-Ring) im Ansichts- und Bearbeitungsmodus sowie `Karte`-Sichtbarkeits-Checkbox pro Sensor.
-- **Hardware-Kopplung & Deadzones:** Bidirektionale Kegellängen-Kopplung mit Hardware-Reichweiten-Entitäten, Deadzone-Modus (`Filter` via `select.*_zone_type`) und automatische Erkennung zugehöriger Geräte-Einstellungen (`switch`, `select`, `number`, `button`).
-- **Mobile & Portabilität:** Hochkant-Rotation für schmale Bildschirme, UI-Editor (`getConfigForm()` / `getStubConfig()`) und JSON-Export/-Import aller lokalen Platzierungen.
+- **Auto-Discovery:** Automatic detection of calibrated floorplan maps (`calibration_points`), multi-zone mmWave radars (`zone_N_{x1,x2,y1,y2}`), and all `binary_sensor` presence/motion detectors (`occupancy`, `presence`, `motion`).
+- **2D Floorplan Studio:** Direct pin dragging and rotation, X-axis mirroring, cone beam / 360° circle modes, and drag & drop or corner-resize for zones.
+- **ESPHome LD2450 Integration:** Sequential writing of changed zone coordinates (`45 ms` delay) and automatic Home Assistant entity registry renaming (`All`, `Moving`, `Still Target Count`) on save.
+- **Live Targets & Visibility:** Active target rendering (`T1`–`T3` with pulse ring) in both overview and edit mode, plus per-sensor map visibility checkboxes.
+- **Hardware Sync & Deadzones:** Bidirectional beam range syncing with hardware distance entities, Deadzone mode (`Filter` via `select.*_zone_type`), and auto-discovered device controls (`switch`, `select`, `number`, `button`).
+- **Mobile & Portability:** Automatic portrait rotation on narrow screens, visual UI config editor (`getConfigForm()` / `getStubConfig()`), and JSON export/import for all local placements.
