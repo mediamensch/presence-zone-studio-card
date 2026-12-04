@@ -6,6 +6,17 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-04
+
+### Changed
+- **Natives Home-Assistant-Theme:** Hartcodierte blaue Panel-Hintergründe (`.canvas-panel`, `.box`, `.simple-row`, `.zone-tab`, `#floor-svg`, Inputs/Buttons) durch native HA-Theme-Variablen (`--ha-card-background`, `--secondary-background-color`, `--primary-background-color`, `--divider-color`, `--primary-text-color`, `--secondary-text-color`) ersetzt – passt sich automatisch an jedes Light-, Dark- oder Custom-Theme an.
+
+### Security
+- **Defense-in-Depth Härtungen:** `escHtml()` maskiert nun auch einfache Anführungszeichen (`'`), `_importSettingsJson()` filtert Prototype-Pollution-Keys (`__proto__`, `constructor`, `prototype`), und `background_image` / Farbwerte werden auf sichere URL-Schemata bzw. gültige Hex-Farben geprüft.
+
+### Fixed
+- **YAML-Doku:** `"y":` im `background_rect`-Beispiel der `README.md` in Anführungszeichen gesetzt (verhindert automatische Umwandlung zu `'true':` im HA YAML-1.1-Editor).
+
 ## [1.0.2] - 2026-12-04
 
 ### Fixed
