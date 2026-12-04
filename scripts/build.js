@@ -616,6 +616,24 @@ async function runCardTests() {
     throw new Error("Expected invalid zone color in JSON import to fall back to hex color");
   }
   console.log("Assertion 14 (Security hardenings: quote escaping, prototype-pollution guard, & safe URL/color): PASSED");
+
+  // 15. Issue #1: hide_sidebar config & live header toggle
+  if (!form.schema.some((f) => f.name === "hide_sidebar")) {
+    throw new Error("Expected hide_sidebar in getConfigForm().schema");
+  }
+  const sbEl = new Cls();
+  sbEl.setConfig({ type: "custom:presence-zone-studio-card", title: "FullWidth", hide_sidebar: true });
+  sbEl.hass = makeHass();
+  let sbHtml = sbEl.shadowRoot.innerHTML;
+  if (!sbHtml.includes('class="layout no-sidebar"') || sbHtml.includes('<div class="sidebar">') || !sbHtml.includes('id="btn-toggle-sidebar"')) {
+    throw new Error("Expected hide_sidebar: true to hide sidebar and expand layout");
+  }
+  sbEl._toggleSidebar();
+  sbHtml = sbEl.shadowRoot.innerHTML;
+  if (sbHtml.includes('class="layout no-sidebar"') || !sbHtml.includes('<div class="sidebar">')) {
+    throw new Error("Expected _toggleSidebar() to restore sidebar");
+  }
+  console.log("Assertion 15 (Issue #1: hide_sidebar config & live sidebar toggle): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });

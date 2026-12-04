@@ -119,6 +119,8 @@ class PresenceZoneStudioCard extends HTMLElement {
     this._statusTimer = null;
     this._renderedSignature = "";
     this._renderedUiSignature = "";
+    this._sidebarHidden = false;
+    this._configInitialized = false;
     this._overviewScrollTop = 0;
     this._pendingHassRender = false;
     this.shadowRoot?.addEventListener?.("focusout", () => {
@@ -149,6 +151,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         { name: "background_bg", selector: { text: {} } },
         { name: "background_opacity", selector: { number: { min: 0.2, max: 1, step: 0.02, mode: "slider" } } },
         { name: "hide_room_labels", selector: { boolean: {} } },
+        { name: "hide_sidebar", selector: { boolean: {} } },
       ],
       computeLabel: (schema) => ({
         title: "Kartentitel",
@@ -157,6 +160,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         background_bg: "Hintergrundfarbe (Hex)",
         background_opacity: "Deckkraft Hintergrund",
         hide_room_labels: "Raum-Labels der Karte ausblenden",
+        hide_sidebar: "Rechte Seitenleiste ausblenden",
       }[schema.name] || schema.name),
     };
   }
@@ -169,7 +173,13 @@ class PresenceZoneStudioCard extends HTMLElement {
 
   setConfig(config) {
     try {
+      const prevHide = Boolean(this._config?.hide_sidebar);
       this._config = config || {};
+      const nextHide = Boolean(this._config.hide_sidebar);
+      if (!this._configInitialized || prevHide !== nextHide) {
+        this._sidebarHidden = nextHide;
+        this._configInitialized = true;
+      }
       this._render(true);
     } catch (err) {
       this._renderError("setConfig", err);
@@ -2108,6 +2118,11 @@ class PresenceZoneStudioCard extends HTMLElement {
     return `${defsSvg}<g id="world-group"${wgTransform}>${bgSvg}${simpleBeamsSvg}${zonesAndFovSvg}${targetsSvg}${simplePinsSvg}${ldPinsSvg}</g>`;
   }
 
+  _toggleSidebar() {
+    this._sidebarHidden = !this._sidebarHidden;
+    this._render(true);
+  }
+
   _render(force) {
     if (!this.shadowRoot) return;
     this._pendingHassRender = false;
@@ -2210,6 +2225,7 @@ class PresenceZoneStudioCard extends HTMLElement {
           button.primary{background:#059669;border-color:#10b981;color:#ffffff;}
           button.warn{background:rgba(239,68,68,0.18);border-color:rgba(239,68,68,0.45);color:#fca5a5;}
           .layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,1fr);gap:14px;align-items:start;width:100%;min-width:0;}
+          .layout.no-sidebar{grid-template-columns:minmax(0,1fr);}
           .canvas-panel{background:var(--ha-card-background,var(--card-background-color,transparent));border:1px solid var(--divider-color,rgba(127,127,127,0.22));border-radius:12px;padding:8px;}
           .subbar,.room-bar{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;}
           .subbar{align-items:center;}
@@ -2277,11 +2293,12 @@ class PresenceZoneStudioCard extends HTMLElement {
               ${s ? `<span class="badge ${online ? "badge-online" : "badge-offline"}">${online ? "Zonen Online" : "Offline (Entwurf)"}</span>` : ""}
               ${dirty ? `<span class="badge badge-dirty">Ungespeichert</span>` : ""}
             </div>
+            <button id="btn-toggle-sidebar" class="sh0" title="Seitenleiste ein-/ausblenden">${this._sidebarHidden ? "« Übersicht" : "» Ausblenden"}</button>
           </div>
 
           ${this._statusMsg ? `<div id="status-toast" class="toast ${this._statusMsg.isError ? "err" : ""}">${escHtml(this._statusMsg.text)}</div>` : ""}
 
-          <div class="layout">
+          <div class="layout${this._sidebarHidden ? " no-sidebar" : ""}">
             <div class="canvas-panel">
               <div class="subbar">
                 ${hasMap ? `
@@ -2322,7 +2339,7 @@ class PresenceZoneStudioCard extends HTMLElement {
               </div>
             </div>
 
-            <div class="sidebar">
+            ${this._sidebarHidden ? "" : `<div class="sidebar">
               ${s ? `
                 <div class="box">
                   <h3>${escHtml(s.label)} bearbeiten</h3>
@@ -2535,7 +2552,7 @@ class PresenceZoneStudioCard extends HTMLElement {
                   </div>
                 </div>
               `}
-            </div>
+            </div>`}
           </div>
         </ha-card>`;
 
@@ -2570,6 +2587,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         this._zoomAt(e.deltaY > 0 ? 1.15 : 0.87, e.clientX, e.clientY);
       }, { passive: false });
 
+      on("#btn-toggle-sidebar", "click", () => this._toggleSidebar());
       onAll("[data-pick]", "click", (b) => this._selectByKey(b.getAttribute("data-pick")));
       on("#btn-back-view", "click", () => this._selectByKey(""));
 

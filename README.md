@@ -90,6 +90,7 @@ room_names:
 | `background_bg` | `string` | `"#f4f1ee"` | Background fill color behind the custom floorplan |
 | `background_opacity` | `number` | `0.92` | Overlay opacity (`0.2` to `1.0`) |
 | `hide_room_labels` | `boolean` | `true` | Hide room labels from the vacuum map |
+| `hide_sidebar` | `boolean` | `false` | Hide the right-hand Live Overview / config sidebar on startup (can still be toggled via header button) |
 | `room_names` | `object` | – | Optional mapping from room IDs to display names (`{ "1": "Living Room" }`) |
 
 ---
