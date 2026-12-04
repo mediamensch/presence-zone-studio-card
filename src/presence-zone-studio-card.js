@@ -18,7 +18,21 @@ function escHtml(str) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function isSafeKey(k) {
+  return typeof k === "string" && k !== "__proto__" && k !== "constructor" && k !== "prototype";
+}
+
+function isSafeImageUrl(url) {
+  if (typeof url !== "string") return false;
+  return /^(\/(?!\/)|https?:\/\/|data:image\/(png|jpeg|jpg|webp|gif);base64,)/i.test(url.trim());
+}
+
+function safeColor(val, fallback) {
+  return typeof val === "string" && /^#[0-9a-f]{3,8}$/i.test(val.trim()) ? val.trim() : fallback;
 }
 
 function niceCounterName(entityId, prefix) {
@@ -500,7 +514,7 @@ class PresenceZoneStudioCard extends HTMLElement {
 
     if (isObj(data.simple)) {
       for (const [eid, sp] of Object.entries(data.simple)) {
-        if (!isObj(sp)) continue;
+        if (!isSafeKey(eid) || !isObj(sp)) continue;
         const c = this._simplePrefs[eid] || {};
         this._simplePrefs[eid] = {
           mapX: isNum(sp.mapX) ? roundInt(sp.mapX) : (c.mapX ?? 1100),
@@ -519,7 +533,7 @@ class PresenceZoneStudioCard extends HTMLElement {
 
     if (isObj(data.sensors)) {
       for (const [prefix, sd] of Object.entries(data.sensors)) {
-        if (!isObj(sd)) continue;
+        if (!isSafeKey(prefix) || !isObj(sd)) continue;
         const ex = this._sensorStates[prefix] || this._loadSensorLocal(prefix);
         const mount = isObj(sd.mount) && isNum(sd.mount.mapX) && isNum(sd.mount.mapY)
           ? { mapX: roundInt(sd.mount.mapX), mapY: roundInt(sd.mount.mapY), angleDeg: isNum(sd.mount.angleDeg) ? sd.mount.angleDeg : 0, mirrorX: Boolean(sd.mount.mirrorX) }
@@ -529,13 +543,13 @@ class PresenceZoneStudioCard extends HTMLElement {
         const zones = isObj(ex.zones) ? { ...ex.zones } : {};
         if (isObj(sd.zones)) {
           for (const [idxStr, zd] of Object.entries(sd.zones)) {
-            if (!isObj(zd)) continue;
+            if (!isSafeKey(idxStr) || !isObj(zd)) continue;
             const pz = zones[idxStr] || {};
             const ok = ["x1", "y1", "x2", "y2"].every((k) => isNum(zd[k]));
             const rect = ok ? normalizeRect(zd) : (isNum(pz.x1) ? normalizeRect(pz) : { x1: 0, y1: 0, x2: 0, y2: 0 });
             zones[idxStr] = {
               name: isStr(zd.name) ? zd.name : (pz.name || `Zone ${idxStr}`),
-              color: isStr(zd.color) ? zd.color : (pz.color || ZONE_PALETTE[0]),
+              color: safeColor(zd.color, pz.color || ZONE_PALETTE[0]),
               counterEntityId: isStr(zd.counterEntityId) ? zd.counterEntityId : (pz.counterEntityId || ""),
               x1: rect.x1, y1: rect.y1, x2: rect.x2, y2: rect.y2,
             };
@@ -1146,11 +1160,11 @@ class PresenceZoneStudioCard extends HTMLElement {
   _getCustomBgConfig() {
     const url = this._config?.background_image;
     const r = this._config?.background_rect;
-    if (!url || !r || typeof r.x !== "number" || typeof r.y !== "number" || typeof r.w !== "number" || typeof r.h !== "number") return null;
+    if (!isSafeImageUrl(url) || !r || typeof r.x !== "number" || typeof r.y !== "number" || typeof r.w !== "number" || typeof r.h !== "number") return null;
     const targetMap = this._config?.map_entity || null;
     if (targetMap && this._activeMapId && this._activeMapId !== targetMap) return null;
     if (this._imgCache[url]?.error) return null;
-    return { url, x: r.x, y: r.y, w: r.w, h: r.h, bgColor: this._config.background_bg || "#f4f1ee", hideRoomLabels: this._config.hide_room_labels !== false, opacity: typeof this._config.background_opacity === "number" ? clamp(this._config.background_opacity, 0.2, 1) : 0.92 };
+    return { url, x: r.x, y: r.y, w: r.w, h: r.h, bgColor: safeColor(this._config.background_bg, "#f4f1ee"), hideRoomLabels: this._config.hide_room_labels !== false, opacity: typeof this._config.background_opacity === "number" ? clamp(this._config.background_opacity, 0.2, 1) : 0.92 };
   }
 
   _getViewConfig() {

@@ -569,6 +569,53 @@ async function runCardTests() {
     throw new Error("Expected target-only hass update to patch #floor-svg without replacing shadowRoot.innerHTML");
   }
   console.log("Assertion 13 (Live target-only hass update patches SVG without destroying scroll container): PASSED");
+
+  // 14. Security hardening: escHtml single quotes, prototype-pollution import guard, safe image URLs & colors
+  const secEl = new Cls();
+  secEl.setConfig({
+    type: "custom:presence-zone-studio-card",
+    title: "O'Reilly <script>",
+    background_image: "javascript:alert(1)",
+    background_rect: { x: 0, y: 0, w: 100, h: 100 },
+    background_bg: "red;expression(1)",
+  });
+  secEl.hass = makeHass();
+  if (!secEl.shadowRoot.innerHTML.includes("O&#39;Reilly &lt;script&gt;")) {
+    throw new Error("Expected escHtml to escape single quotes and angle brackets");
+  }
+  if (secEl._getCustomBgConfig() !== null) {
+    throw new Error("Expected javascript: background_image URL to be rejected");
+  }
+  secEl.setConfig({
+    type: "custom:presence-zone-studio-card",
+    title: "SafeURL",
+    background_image: "data:image/svg+xml;base64,PHN2Zy8+",
+    background_rect: { x: 0, y: 0, w: 100, h: 100 },
+  });
+  if (secEl._getCustomBgConfig() !== null) {
+    throw new Error("Expected data:image/svg+xml background_image URL to be rejected");
+  }
+  secEl.setConfig({
+    type: "custom:presence-zone-studio-card",
+    title: "SafeBgFallback",
+    background_image: "/local/floorplan.png",
+    background_rect: { x: 0, y: 0, w: 100, h: 100 },
+    background_bg: "red;expression(1)",
+  });
+  if (secEl._getCustomBgConfig()?.bgColor !== "#f4f1ee") {
+    throw new Error("Expected invalid background_bg to fall back to #f4f1ee");
+  }
+  const maliciousImport = '{"simple":{"__proto__":{"polluted":true},"constructor":{"polluted":true}},"sensors":{"demo_radar":{"zones":{"__proto__":{"polluted":true},"1":{"name":"Z1","color":"red;url(javascript:alert(1))","x1":0,"y1":0,"x2":100,"y2":100}}}}}';
+  if (secEl._importSettingsJson(maliciousImport) !== true) {
+    throw new Error("Expected sanitized import to succeed");
+  }
+  if (({}).polluted !== undefined || Object.prototype.hasOwnProperty.call(secEl._simplePrefs, "__proto__") || Object.prototype.hasOwnProperty.call(secEl._simplePrefs, "constructor")) {
+    throw new Error("Expected __proto__/constructor keys to be blocked in JSON import");
+  }
+  if (!/^#[0-9a-f]{3,8}$/i.test(secEl._sensorStates["demo_radar"]?.zones?.[1]?.color || "")) {
+    throw new Error("Expected invalid zone color in JSON import to fall back to hex color");
+  }
+  console.log("Assertion 14 (Security hardenings: quote escaping, prototype-pollution guard, & safe URL/color): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });
