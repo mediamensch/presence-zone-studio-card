@@ -1,6 +1,6 @@
 # Presence & Zone Studio Card
 
-[![GitHub Release](https://img.shields.io/github/v/release/mediamensch/presence-zone-studio-card?style=flat-square)](https://github.com/mediamensch/presence-zone-studio-card/releases)
+[![GitHub Release](https://img.shields.io/badge/release-v1.0.1-blue?style=flat-square)](https://github.com/mediamensch/presence-zone-studio-card/releases)
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg?style=flat-square)](https://github.com/hacs/integration)
 [![Validate Build & HACS](https://img.shields.io/github/actions/workflow/status/mediamensch/presence-zone-studio-card/validate.yml?branch=main&style=flat-square&label=CI%20%26%20HACS)](https://github.com/mediamensch/presence-zone-studio-card/actions/workflows/validate.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](./LICENSE)

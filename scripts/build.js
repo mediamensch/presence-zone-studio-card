@@ -6,6 +6,28 @@ const OUT_FILE = path.join(__dirname, "..", "dist", "presence-zone-studio-card.j
 
 let code = fs.readFileSync(SRC_FILE, "utf8");
 
+const verMatch = code.match(/const CARD_VERSION = "([^"]+)";/);
+if (!verMatch) throw new Error("Missing CARD_VERSION in src/presence-zone-studio-card.js");
+const cardVersion = verMatch[1];
+
+const PKG_FILE = path.join(__dirname, "..", "package.json");
+const pkg = JSON.parse(fs.readFileSync(PKG_FILE, "utf8"));
+if (pkg.version !== cardVersion) {
+  throw new Error(`Version mismatch: package.json=${pkg.version} vs CARD_VERSION=${cardVersion}`);
+}
+
+const README_FILE = path.join(__dirname, "..", "README.md");
+if (fs.existsSync(README_FILE)) {
+  const readmeOrig = fs.readFileSync(README_FILE, "utf8");
+  const readmeNext = readmeOrig.replace(
+    /badge\/release-v[0-9]+\.[0-9]+\.[0-9]+-blue/g,
+    `badge/release-v${cardVersion}-blue`
+  );
+  if (readmeNext !== readmeOrig) {
+    fs.writeFileSync(README_FILE, readmeNext, "utf8");
+  }
+}
+
 // Compact leading indentation, strip comments & blank lines safely
 const lines = code.split(/\r?\n/);
 const compacted = [];

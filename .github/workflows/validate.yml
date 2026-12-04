@@ -26,8 +26,8 @@ jobs:
       - name: Run build and assertions
         run: node scripts/build.js
 
-      - name: Verify dist bundle is in sync
-        run: git diff --exit-code dist/presence-zone-studio-card.js
+      - name: Verify dist bundle and README release badge are in sync
+        run: git diff --exit-code dist/presence-zone-studio-card.js README.md
 
   hacs-validation:
     name: HACS Validation
