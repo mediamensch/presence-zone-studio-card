@@ -92,6 +92,7 @@ room_names:
 | `hide_room_labels` | `boolean` | `true` | Hide room labels from the vacuum map |
 | `hide_sidebar` | `boolean` | `false` | Hide the right-hand Live Overview / config sidebar on startup (can still be toggled via header button) |
 | `exclude_entities` | `string[]` | `[]` | List of sensor entity IDs (e.g., helpers/groups) to exclude from auto-discovery and overview |
+| `import_vacuum_rooms` | `boolean` | `true` | Automatically import rooms from a calibrated vacuum map entity (can also be toggled in the Room Manager UI) |
 | `room_names` | `object` | – | Optional mapping from room IDs to display names (`{ "1": "Living Room" }`) |
 
 ---

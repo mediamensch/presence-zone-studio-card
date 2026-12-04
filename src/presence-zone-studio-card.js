@@ -121,6 +121,8 @@ class PresenceZoneStudioCard extends HTMLElement {
     this._renderedUiSignature = "";
     this._sidebarHidden = false;
     this._configInitialized = false;
+    this._showRoomMgr = false;
+    this._editingRoomId = null;
     this._overviewScrollTop = 0;
     this._pendingHassRender = false;
     this.shadowRoot?.addEventListener?.("focusout", () => {
@@ -153,6 +155,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         { name: "hide_room_labels", selector: { boolean: {} } },
         { name: "hide_sidebar", selector: { boolean: {} } },
         { name: "exclude_entities", selector: { entity: { domain: "binary_sensor", multiple: true } } },
+        { name: "import_vacuum_rooms", selector: { boolean: {} } },
       ],
       computeLabel: (schema) => ({
         title: "Kartentitel",
@@ -163,6 +166,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         hide_room_labels: "Raum-Labels der Karte ausblenden",
         hide_sidebar: "Rechte Seitenleiste ausblenden",
         exclude_entities: "Ausgeschlossene Sensoren / Helfer",
+        import_vacuum_rooms: "Räume aus Saugroboter-Karte übernehmen",
       }[schema.name] || schema.name),
     };
   }
@@ -395,24 +399,24 @@ class PresenceZoneStudioCard extends HTMLElement {
   }
 
   _loadGlobalPrefs() {
+    const def = { showBeams: true, orientation: "auto", mapOpacity: 0.85, zoomRoomId: "all", mapEntityId: "", ignoredEntities: [], useVacuumRooms: null, hiddenRooms: [], customRooms: [] };
     try {
-      const raw = localStorage.getItem(GLOBAL_STORAGE_KEY);
-      const p0 = raw ? JSON.parse(raw) : null;
-      const parsed = p0 && typeof p0 === "object" && !Array.isArray(p0) ? p0 : {};
+      const p0 = JSON.parse(localStorage.getItem(GLOBAL_STORAGE_KEY) || "null");
+      const p = p0 && typeof p0 === "object" && !Array.isArray(p0) ? p0 : {};
+      const sa = (a) => (Array.isArray(a) ? a.filter((v) => typeof v === "string" && v.trim()) : []);
+      const ok = (r) => r && typeof r.id === "string" && typeof r.name === "string" && ["minX", "minY", "maxX", "maxY"].every((k) => Number.isFinite(r[k]));
       return {
-        showBeams: parsed.showBeams !== undefined ? parsed.showBeams !== false : (parsed.showSimple !== false),
-        orientation: parsed.orientation || "auto",
-        mapOpacity: typeof parsed.mapOpacity === "number" && parsed.mapOpacity >= 0.4 ? clamp(parsed.mapOpacity, 0.4, 1) : 0.85,
-        zoomRoomId: parsed.zoomRoomId || "all",
-        mapEntityId: parsed.mapEntityId || "",
-        ignoredEntities: Array.isArray(parsed.ignoredEntities) ? parsed.ignoredEntities.filter((v) => typeof v === "string" && v.trim()) : [],
+        showBeams: p.showBeams !== undefined ? p.showBeams !== false : (p.showSimple !== false),
+        orientation: p.orientation || "auto",
+        mapOpacity: typeof p.mapOpacity === "number" && p.mapOpacity >= 0.4 ? clamp(p.mapOpacity, 0.4, 1) : 0.85,
+        zoomRoomId: p.zoomRoomId || "all",
+        mapEntityId: p.mapEntityId || "",
+        ignoredEntities: sa(p.ignoredEntities),
+        useVacuumRooms: typeof p.useVacuumRooms === "boolean" ? p.useVacuumRooms : null,
+        hiddenRooms: sa(p.hiddenRooms),
+        customRooms: Array.isArray(p.customRooms) ? p.customRooms.filter(ok).map((r) => ({ id: r.id, name: r.name, areaId: typeof r.areaId === "string" ? r.areaId : "", minX: Math.min(r.minX, r.maxX), minY: Math.min(r.minY, r.maxY), maxX: Math.max(r.minX, r.maxX), maxY: Math.max(r.minY, r.maxY) })) : [],
       };
-    } catch {
-      return {
-        showBeams: true,
-        orientation: "auto", mapOpacity: 0.85, zoomRoomId: "all", mapEntityId: "", ignoredEntities: [],
-      };
-    }
+    } catch { return def; }
   }
 
   _saveGlobalPrefs() {
@@ -522,6 +526,16 @@ class PresenceZoneStudioCard extends HTMLElement {
       if (isStr(g.zoomRoomId)) this._globalPrefs.zoomRoomId = g.zoomRoomId;
       if (Array.isArray(g.ignoredEntities)) {
         this._globalPrefs.ignoredEntities = g.ignoredEntities.filter((v) => isStr(v) && v.trim()).slice(0, 200);
+      }
+      if (isBool(g.useVacuumRooms) || g.useVacuumRooms === null) this._globalPrefs.useVacuumRooms = g.useVacuumRooms;
+      if (Array.isArray(g.hiddenRooms)) {
+        this._globalPrefs.hiddenRooms = g.hiddenRooms.filter((v) => isStr(v) && v.trim()).slice(0, 100);
+      }
+      if (Array.isArray(g.customRooms)) {
+        this._globalPrefs.customRooms = g.customRooms
+          .filter((r) => isObj(r) && isStr(r.id) && r.id.trim() && isStr(r.name) && r.name.trim() && ["minX", "minY", "maxX", "maxY"].every((k) => isNum(r[k])))
+          .slice(0, 50)
+          .map((r) => ({ id: r.id.trim(), name: r.name.trim(), areaId: isStr(r.areaId) ? r.areaId : "", minX: Math.min(r.minX, r.maxX), minY: Math.min(r.minY, r.maxY), maxX: Math.max(r.minX, r.maxX), maxY: Math.max(r.minY, r.maxY) }));
       }
       if (isStr(g.mapEntityId)) {
         this._globalPrefs.mapEntityId = g.mapEntityId;
@@ -1230,9 +1244,103 @@ class PresenceZoneStudioCard extends HTMLElement {
     return { url, x: r.x, y: r.y, w: r.w, h: r.h, bgColor: safeColor(this._config.background_bg, "#f4f1ee"), hideRoomLabels: this._config.hide_room_labels !== false, opacity: typeof this._config.background_opacity === "number" ? clamp(this._config.background_opacity, 0.2, 1) : 0.92 };
   }
 
+  _useVacuumRooms() {
+    if (typeof this._globalPrefs?.useVacuumRooms === "boolean") return this._globalPrefs.useVacuumRooms;
+    return this._config?.import_vacuum_rooms !== false;
+  }
+
+  _getEffectiveRooms(map) {
+    const out = [];
+    const hidden = new Set(this._globalPrefs?.hiddenRooms || []);
+    if (map?.rooms && this._useVacuumRooms()) {
+      for (const r of map.rooms) {
+        if (!hidden.has(String(r.id))) out.push({ ...r, source: "vacuum" });
+      }
+    }
+    for (const r of this._globalPrefs?.customRooms || []) {
+      out.push({ ...r, source: "custom", cx: (r.minX + r.maxX) / 2, cy: (r.minY + r.maxY) / 2 });
+    }
+    return out;
+  }
+
+  _getSuggestedAreas() {
+    const map = new Map();
+    const sensorAreas = new Set();
+    for (const eid of this._simpleOrder) {
+      const a = this._simpleSensors[eid]?.areaName;
+      if (a) sensorAreas.add(a);
+    }
+    const areas = this._hass?.areas || {};
+    for (const [id, a] of Object.entries(areas)) {
+      if (!a?.name) continue;
+      map.set(id, { id, name: a.name, fromSensor: sensorAreas.has(a.name) });
+    }
+    for (const aName of sensorAreas) {
+      if (![...map.values()].some((x) => x.name === aName)) {
+        map.set(`area_${aName.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`, { id: aName, name: aName, fromSensor: true });
+      }
+    }
+    return [...map.values()].sort((a, b) => Number(b.fromSensor) - Number(a.fromSensor) || a.name.localeCompare(b.name));
+  }
+
+  _setUseVacuumRooms(val) {
+    this._globalPrefs.useVacuumRooms = Boolean(val);
+    if (!val && this._globalPrefs.zoomRoomId !== "all") {
+      const isCustom = (this._globalPrefs.customRooms || []).some((r) => r.id === this._globalPrefs.zoomRoomId);
+      if (!isCustom) this._globalPrefs.zoomRoomId = "all";
+    }
+    this._manualVb = null;
+    this._saveGlobalPrefs();
+    this._render(true);
+  }
+
+  _hideVacuumRoom(id) {
+    const sid = String(id || "");
+    if (!sid) return;
+    const list = Array.isArray(this._globalPrefs.hiddenRooms) ? [...this._globalPrefs.hiddenRooms] : [];
+    if (!list.includes(sid)) list.push(sid);
+    this._globalPrefs.hiddenRooms = list;
+    if (this._globalPrefs.zoomRoomId === sid) { this._globalPrefs.zoomRoomId = "all"; this._manualVb = null; }
+    this._saveGlobalPrefs();
+    this._render(true);
+  }
+
+  _restoreHiddenRooms() {
+    this._globalPrefs.hiddenRooms = [];
+    this._saveGlobalPrefs();
+    this._render(true);
+  }
+
+  _addCustomRoom(name, areaId) {
+    const clean = String(name || "").trim();
+    if (!clean) return null;
+    const vc = this._getViewConfig();
+    const vb = vc.vb || vc.baseVb;
+    const w = Math.max(40, vb.w * 0.32);
+    const h = Math.max(40, vb.h * 0.32);
+    const cx = vb.x + vb.w / 2;
+    const cy = vb.y + vb.h / 2;
+    const id = `custom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    const room = { id, name: clean, areaId: String(areaId || ""), minX: Math.round(cx - w / 2), minY: Math.round(cy - h / 2), maxX: Math.round(cx + w / 2), maxY: Math.round(cy + h / 2) };
+    this._globalPrefs.customRooms = [...(this._globalPrefs.customRooms || []), room];
+    this._editingRoomId = id;
+    this._saveGlobalPrefs();
+    this._render(true);
+    return room;
+  }
+
+  _deleteCustomRoom(id) {
+    this._globalPrefs.customRooms = (this._globalPrefs.customRooms || []).filter((r) => r.id !== id);
+    if (this._editingRoomId === id) this._editingRoomId = null;
+    if (this._globalPrefs.zoomRoomId === id) { this._globalPrefs.zoomRoomId = "all"; this._manualVb = null; }
+    this._saveGlobalPrefs();
+    this._render(true);
+  }
+
   _getViewConfig() {
     const map = this._activeMapId ? this._maps[this._activeMapId] : null;
     const useMap = Boolean(map);
+    const effRooms = this._getEffectiveRooms(map);
     if (!useMap) {
       const selLd = this._getSelectedLdPrefix() || this._sensorOrder[0] || null;
       const s = selLd ? this._sensors[selLd] : null;
@@ -1249,6 +1357,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         vb,
         viewBox: `${vb.x.toFixed(1)} ${vb.y.toFixed(1)} ${vb.w.toFixed(1)} ${vb.h.toFixed(1)}`,
         scalePxPerMm: 1,
+        rooms: effRooms,
       };
     }
 
@@ -1257,13 +1366,14 @@ class PresenceZoneStudioCard extends HTMLElement {
     const natW = imgInfo ? imgInfo.width : 1000;
     const natH = imgInfo ? imgInfo.height : 800;
     const getRoomMinY = (r) => (customBg ? Math.max(r.minY, customBg.y) : r.minY);
+    const calRooms = map.rooms.length > 0 ? map.rooms : effRooms;
 
     let aptMinX = 0, aptMinY = 0, aptMaxX = natW, aptMaxY = natH;
-    if (map.rooms.length > 0) {
-      aptMinX = Math.min(...map.rooms.map((r) => r.minX));
-      aptMinY = Math.min(...map.rooms.map(getRoomMinY));
-      aptMaxX = Math.max(...map.rooms.map((r) => r.maxX));
-      aptMaxY = Math.max(...map.rooms.map((r) => r.maxY));
+    if (calRooms.length > 0) {
+      aptMinX = Math.min(...calRooms.map((r) => r.minX));
+      aptMinY = Math.min(...calRooms.map(getRoomMinY));
+      aptMaxX = Math.max(...calRooms.map((r) => r.maxX));
+      aptMaxY = Math.max(...calRooms.map((r) => r.maxY));
     }
     const aptW = aptMaxX - aptMinX;
     const aptH = aptMaxY - aptMinY;
@@ -1274,7 +1384,7 @@ class PresenceZoneStudioCard extends HTMLElement {
     let rawH = aptH + 150;
 
     if (this._globalPrefs.zoomRoomId && this._globalPrefs.zoomRoomId !== "all") {
-      const room = map.rooms.find((r) => r.id === this._globalPrefs.zoomRoomId);
+      const room = effRooms.find((r) => r.id === this._globalPrefs.zoomRoomId);
       if (room) {
         const rPad = 55;
         const rMinY = getRoomMinY(room);
@@ -1308,6 +1418,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       vb,
       viewBox: `${vb.x.toFixed(1)} ${vb.y.toFixed(1)} ${vb.w.toFixed(1)} ${vb.h.toFixed(1)}`,
       scalePxPerMm: map.cal.scalePxPerMm,
+      rooms: effRooms,
     };
   }
 
@@ -1620,6 +1731,18 @@ class PresenceZoneStudioCard extends HTMLElement {
           return;
         }
       }
+
+      if (kind === "room-move" || kind === "room-corner") {
+        const roomId = targetEl.getAttribute("data-room-id");
+        const room = (this._globalPrefs.customRooms || []).find((r) => r.id === roomId);
+        if (room) {
+          this._drag = {
+            kind, roomId, corner: targetEl.getAttribute("data-corner") || "",
+            startSvg: svgPt, origRect: { minX: room.minX, minY: room.minY, maxX: room.maxX, maxY: room.maxY }, viewCfg,
+          };
+          return;
+        }
+      }
     }
 
     // Default: start 1-finger pan (or place on tap if movement < 8px)
@@ -1706,6 +1829,30 @@ class PresenceZoneStudioCard extends HTMLElement {
         if (deg < 0) deg += 360;
         pref.angleDeg = (e.shiftKey ? Math.round(deg / 15) * 15 : Math.round(deg)) % 360;
         this._liveUpdateSimpleSvg(d.eid, viewCfg);
+      }
+      return;
+    }
+
+    if (d.kind === "room-move" || d.kind === "room-corner") {
+      const room = (this._globalPrefs.customRooms || []).find((r) => r.id === d.roomId);
+      if (room) {
+        const o = d.origRect;
+        if (d.kind === "room-move") {
+          const dx = Math.round(svgPt.x - d.startSvg.x);
+          const dy = Math.round(svgPt.y - d.startSvg.y);
+          room.minX = o.minX + dx; room.maxX = o.maxX + dx;
+          room.minY = o.minY + dy; room.maxY = o.maxY + dy;
+        } else {
+          let { minX, minY, maxX, maxY } = o;
+          if (d.corner.includes("l")) minX = Math.round(svgPt.x);
+          if (d.corner.includes("r")) maxX = Math.round(svgPt.x);
+          if (d.corner.includes("t")) minY = Math.round(svgPt.y);
+          if (d.corner.includes("b")) maxY = Math.round(svgPt.y);
+          room.minX = Math.min(minX, maxX - 20); room.maxX = Math.max(maxX, minX + 20);
+          room.minY = Math.min(minY, maxY - 20); room.maxY = Math.max(maxY, minY + 20);
+        }
+        const svgEl = this.shadowRoot?.querySelector("#floor-svg");
+        if (svgEl) svgEl.innerHTML = this._buildSvgContent(this._getViewConfig());
       }
       return;
     }
@@ -1806,6 +1953,12 @@ class PresenceZoneStudioCard extends HTMLElement {
           return;
         }
       }
+      return;
+    }
+
+    if (d.kind === "room-move" || d.kind === "room-corner") {
+      this._saveGlobalPrefs();
+      this._render(true);
       return;
     }
 
@@ -1989,16 +2142,25 @@ class PresenceZoneStudioCard extends HTMLElement {
           bgSvg += `<image x="0" y="0" width="${vc.natW}" height="${vc.natH}" href="${picUrl}" preserveAspectRatio="none" opacity="${this._globalPrefs.mapOpacity}" />`;
         }
       }
-      for (const r of vc.map.rooms) {
+      for (const r of vc.rooms || []) {
         const act = this._globalPrefs.zoomRoomId === r.id;
+        const isEditRoom = this._showRoomMgr && r.source === "custom" && this._editingRoomId === r.id;
         const rMinY = cbg ? Math.max(r.minY, cbg.y) : r.minY;
-        if (!cbg || act) {
-          bgSvg += `<rect x="${f(r.minX)}" y="${f(rMinY)}" width="${f(r.maxX - r.minX)}" height="${f(r.maxY - rMinY)}" fill="none" stroke="${act ? "rgba(56,189,248,0.55)" : "rgba(148,163,184,0.18)"}" stroke-width="${su * 0.8}" stroke-dasharray="${su * 3} ${su * 2}" class="pe0" />`;
+        if (!cbg || act || r.source === "custom") {
+          const strokeCol = isEditRoom ? "#38bdf8" : (act ? "rgba(56,189,248,0.65)" : (r.source === "custom" ? "rgba(56,189,248,0.35)" : "rgba(148,163,184,0.18)"));
+          const fillCol = isEditRoom ? "rgba(56,189,248,0.14)" : "none";
+          const dragAttr = isEditRoom ? ` data-drag="room-move" data-room-id="${escHtml(r.id)}" style="cursor:move;"` : ` class="pe0"`;
+          bgSvg += `<rect x="${f(r.minX)}" y="${f(rMinY)}" width="${f(r.maxX - r.minX)}" height="${f(r.maxY - rMinY)}" fill="${fillCol}" stroke="${strokeCol}" stroke-width="${su * (isEditRoom ? 1.5 : 0.8)}" stroke-dasharray="${su * 3} ${su * 2}"${dragAttr} />`;
         }
-        if (!cbg || !cbg.hideRoomLabels) {
+        if (!cbg || !cbg.hideRoomLabels || r.source === "custom") {
           const lx = r.cx;
           const ly = rMinY + fSz * 1.2;
-          bgSvg += `<text x="${f(lx)}" y="${f(ly)}"${txtRot(lx, ly)} fill="rgba(226,232,240,0.68)" font-size="${f(fSz * 0.9)}" font-weight="600" text-anchor="middle" dominant-baseline="middle" class="pe0" style="paint-order:stroke;stroke:#0b1120;stroke-width:${su * 2}px;">${escHtml(r.name)}</text>`;
+          bgSvg += `<text x="${f(lx)}" y="${f(ly)}"${txtRot(lx, ly)} fill="rgba(226,232,240,0.75)" font-size="${f(fSz * 0.9)}" font-weight="600" text-anchor="middle" dominant-baseline="middle" class="pe0" style="paint-order:stroke;stroke:#0b1120;stroke-width:${su * 2}px;">${escHtml(r.name)}</text>`;
+        }
+        if (isEditRoom) {
+          for (const [cn, cx, cy] of [["tl", r.minX, rMinY], ["tr", r.maxX, rMinY], ["bl", r.minX, r.maxY], ["br", r.maxX, r.maxY]]) {
+            bgSvg += `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(hR)}" fill="#38bdf8" stroke="#ffffff" stroke-width="${su}" data-drag="room-corner" data-room-id="${escHtml(r.id)}" data-corner="${cn}" style="cursor:nwse-resize;" />`;
+          }
         }
       }
     } else {
@@ -2371,10 +2533,10 @@ class PresenceZoneStudioCard extends HTMLElement {
                 ` : `<span style="font-size:0.78rem;color:#94a3b8;">Keine kalibrierte Karte — Radar aktiv.</span>`}
               </div>
 
-              ${viewCfg.mode === "map" && curMap?.rooms?.length ? `
+              ${(viewCfg.rooms || []).length > 0 ? `
                 <div class="room-bar">
                   <button class="room-btn ${this._globalPrefs.zoomRoomId === "all" ? "active" : ""}" data-room="all">Alle Räume</button>
-                  ${curMap.rooms.map((r) => `<button class="room-btn ${this._globalPrefs.zoomRoomId === r.id ? "active" : ""}" data-room="${escHtml(r.id)}">${escHtml(r.name)}</button>`).join("")}
+                  ${viewCfg.rooms.map((r) => `<button class="room-btn ${this._globalPrefs.zoomRoomId === r.id ? "active" : ""}" data-room="${escHtml(r.id)}">${escHtml(r.name)}</button>`).join("")}
                 </div>
               ` : ""}
 
@@ -2536,8 +2698,46 @@ class PresenceZoneStudioCard extends HTMLElement {
                 <div class="box">
                   <div class="rf mb8" style="justify-content:space-between;">
                     <h3 style="margin:0;">Live-Übersicht (Ansichtsmodus)</h3>
-                    <button id="btn-toggle-transfer" class="${this._showTransfer ? "active" : ""} sh0">⇄ Export / Import</button>
+                    <div class="rf">
+                      <button id="btn-toggle-rooms" class="${this._showRoomMgr ? "active" : ""} sh0">🏠 Räume</button>
+                      <button id="btn-toggle-transfer" class="${this._showTransfer ? "active" : ""} sh0">⇄ Export / Import</button>
+                    </div>
                   </div>
+                  ${this._showRoomMgr ? (() => {
+                    const areas = this._getSuggestedAreas();
+                    const effRooms = viewCfg.rooms || [];
+                    const vacHiddenCount = (this._globalPrefs.hiddenRooms || []).length;
+                    const useVac = this._useVacuumRooms();
+                    return `
+                      <div id="room-mgr-panel" class="tr-box">
+                        ${curMap?.rooms?.length ? `
+                          <div class="rf mb8" style="justify-content:space-between;">
+                            <span class="m7">Saugroboter-Räume (${curMap.rooms.length}):</span>
+                            <div class="rf">
+                              <button id="btn-vac-rooms-on" class="${useVac ? "active" : ""}">Übernehmen</button>
+                              <button id="btn-vac-rooms-off" class="${!useVac ? "active" : ""}">Ohne</button>
+                            </div>
+                          </div>
+                        ` : ""}
+                        <div class="field">
+                          <label>Eigenen Raum anlegen (HA-Bereich optional)</label>
+                          ${areas.length ? `<select id="sel-new-room-area" style="margin-bottom:4px;"><option value="">– Bereich wählen –</option>${areas.map((a) => `<option value="${escHtml(a.id)}">${a.fromSensor ? "★ " : ""}${escHtml(a.name)}</option>`).join("")}</select>` : ""}
+                          <div class="rf">
+                            <input id="inp-new-room-name" type="text" placeholder="Raumname (z. B. Büro)" style="flex:1;" />
+                            <button id="btn-add-room" class="primary sh0">+ Raum</button>
+                          </div>
+                        </div>
+                        ${effRooms.length ? `<div class="zone-tabs" style="max-height:140px;overflow-y:auto;margin:0;">${effRooms.map((r) => `
+                          <div class="simple-row" style="padding:4px 7px;">
+                            <span class="el m7" style="flex:1;">${r.source === "custom" ? "✏️ " : "🤖 "}${escHtml(r.name)}</span>
+                            ${r.source === "custom"
+                              ? `<button data-edit-room="${escHtml(r.id)}" class="${this._editingRoomId === r.id ? "active" : ""} sh0">Mappen</button><button data-del-room="${escHtml(r.id)}" class="warn sh0">✕</button>`
+                              : `<button data-hide-room="${escHtml(r.id)}" class="warn sh0" title="Ausblenden">✕</button>`}
+                          </div>`).join("")}</div>` : `<div class="m7">Keine Räume aktiv.</div>`}
+                        ${vacHiddenCount > 0 ? `<button id="btn-restore-rooms" style="margin-top:6px;">Ausgeblendete (${vacHiddenCount}) wiederherstellen</button>` : ""}
+                      </div>
+                    `;
+                  })() : ""}
                   ${this._showTransfer ? `
                     <div id="transfer-panel" class="tr-box">
                       <div class="field">
@@ -2755,6 +2955,27 @@ class PresenceZoneStudioCard extends HTMLElement {
 
       onAll("[data-ofilter]", "click", (b) => { this._overviewFilter = b.getAttribute("data-ofilter"); this._overviewScrollTop = 0; this._render(true); });
       on(".simple-list", "scroll", (e) => { this._overviewScrollTop = e.target.scrollTop; }, { passive: true });
+      on("#btn-toggle-rooms", "click", () => { this._showRoomMgr = !this._showRoomMgr; if (!this._showRoomMgr) this._editingRoomId = null; this._render(true); });
+      on("#btn-vac-rooms-on", "click", () => this._setUseVacuumRooms(true));
+      on("#btn-vac-rooms-off", "click", () => this._setUseVacuumRooms(false));
+      on("#sel-new-room-area", "change", (e) => {
+        const opt = e.target.selectedOptions?.[0];
+        const inp = $("#inp-new-room-name");
+        if (inp && opt && e.target.value) inp.value = opt.textContent.replace(/^★\s*/, "").trim();
+      });
+      on("#btn-add-room", "click", () => {
+        const name = $("#inp-new-room-name")?.value || "";
+        const areaId = $("#sel-new-room-area")?.value || "";
+        this._addCustomRoom(name, areaId);
+      });
+      onAll("[data-edit-room]", "click", (b) => {
+        const rid = b.getAttribute("data-edit-room");
+        this._editingRoomId = this._editingRoomId === rid ? null : rid;
+        this._render(true);
+      });
+      onAll("[data-del-room]", "click", (b) => this._deleteCustomRoom(b.getAttribute("data-del-room")));
+      onAll("[data-hide-room]", "click", (b) => this._hideVacuumRoom(b.getAttribute("data-hide-room")));
+      on("#btn-restore-rooms", "click", () => this._restoreHiddenRooms());
       on("#btn-toggle-transfer", "click", () => { this._showTransfer = !this._showTransfer; this._render(true); });
       on("#btn-transfer-close", "click", () => { this._showTransfer = false; this._render(true); });
       on("#btn-export-copy", "click", () => this._copyExportText());

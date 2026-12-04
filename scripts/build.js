@@ -681,6 +681,44 @@ async function runCardTests() {
     throw new Error("Expected header badge Aktiv: 0 / 3 while sidebar tabs retain Alle (5) and Aktiv (1)");
   }
   console.log("Assertion 17 (Issue #3: header Active badge counts only map-visible sensors): PASSED");
+
+  // 18. Issue #4: custom room management, HA area suggestions, optional vacuum room import & hiding rooms
+  if (!form.schema.some((f) => f.name === "import_vacuum_rooms")) {
+    throw new Error("Expected import_vacuum_rooms in getConfigForm().schema");
+  }
+  const rmEl = new Cls();
+  rmEl.setConfig({ type: "custom:presence-zone-studio-card", title: "RoomMgrTest" });
+  rmEl.hass = makeHass();
+  rmEl._hideVacuumRoom("3");
+  if (rmEl.shadowRoot.innerHTML.includes('data-room="3"')) {
+    throw new Error("Expected _hideVacuumRoom('3') to remove room 3 from room bar");
+  }
+  rmEl._showRoomMgr = true;
+  rmEl._render(true);
+  if (!rmEl.shadowRoot.innerHTML.includes('id="btn-restore-rooms"')) {
+    throw new Error("Expected restore rooms button when vacuum rooms are hidden");
+  }
+  rmEl._restoreHiddenRooms();
+  if (!rmEl.shadowRoot.innerHTML.includes('data-room="3"')) {
+    throw new Error("Expected _restoreHiddenRooms() to restore room 3");
+  }
+  rmEl._setUseVacuumRooms(false);
+  if (rmEl.shadowRoot.innerHTML.includes('data-room="1"')) {
+    throw new Error("Expected _setUseVacuumRooms(false) to remove vacuum rooms from room bar");
+  }
+  const sugAreas = rmEl._getSuggestedAreas();
+  if (!sugAreas.some((a) => a.name === "Bad" && a.fromSensor === true)) {
+    throw new Error("Expected _getSuggestedAreas() to prioritize sensor-detected area Bad");
+  }
+  const addedRoom = rmEl._addCustomRoom("Büro", "buero");
+  if (!addedRoom || !rmEl.shadowRoot.innerHTML.includes(`data-room="${addedRoom.id}"`) || !rmEl.shadowRoot.innerHTML.includes(`data-drag="room-move"`)) {
+    throw new Error("Expected _addCustomRoom() to add custom room to room bar and editable SVG");
+  }
+  rmEl._deleteCustomRoom(addedRoom.id);
+  if (rmEl.shadowRoot.innerHTML.includes(`data-room="${addedRoom.id}"`)) {
+    throw new Error("Expected _deleteCustomRoom() to remove custom room");
+  }
+  console.log("Assertion 18 (Issue #4: custom rooms, HA area suggestions, optional vacuum import & hide rooms): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });
