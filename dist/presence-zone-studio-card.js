@@ -1,5 +1,5 @@
 const CARD_TAG = "presence-zone-studio-card";
-const CARD_VERSION = "1.0.3"; const STORAGE_PREFIX = "presence_zone_studio_v1:"; const SIMPLE_STORAGE_KEY = "presence_zone_studio_simple_v1"; const GLOBAL_STORAGE_KEY = "presence_zone_studio_global_v1"; const ZONE_PALETTE = ["#38bdf8", "#34d399", "#f59e0b", "#f472b6", "#a78bfa", "#fb7185"]; function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); } function roundInt(v) { return Math.round(Number(v) || 0); } function escHtml(str) { return String(str ?? "")
+const CARD_VERSION = "1.1.0"; const STORAGE_PREFIX = "presence_zone_studio_v1:"; const SIMPLE_STORAGE_KEY = "presence_zone_studio_simple_v1"; const GLOBAL_STORAGE_KEY = "presence_zone_studio_global_v1"; const ZONE_PALETTE = ["#38bdf8", "#34d399", "#f59e0b", "#f472b6", "#a78bfa", "#fb7185"]; function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); } function roundInt(v) { return Math.round(Number(v) || 0); } function escHtml(str) { return String(str ?? "")
 .replace(/&/g, "&amp;")
 .replace(/</g, "&lt;")
 .replace(/>/g, "&gt;")

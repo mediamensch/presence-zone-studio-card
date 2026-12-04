@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-04
+
+### Added
+- **Collapsible Sidebar (`hide_sidebar` & Header Toggle, #1):** Hide or expand the right-hand Live Overview & configuration panel via YAML/UI editor or the header toggle button for full-width floorplan views.
+- **Exclude Unwanted Sensors & Helpers (`exclude_entities` & UI Ignore, #2):** Exclude helpers or group `binary_sensor` entities via the multi-entity selector in YAML/UI editor or using the per-sensor **Ignore** / **Restore** buttons in the card UI.
+- **Custom Room Management & HA Area Integration (`import_vacuum_rooms`, #4):** Optionally toggle vacuum room import, hide individual rooms (e.g., `Unknown`), and create, move, and corner-resize custom rooms directly on the floorplan with Home Assistant Area (`hass.areas`) pre-selection and sensor-detected area suggestions.
+
+### Changed
+- **Map-Visible Header Active Counter (#3):** Header `Aktiv: X / Y` badge now counts only sensors currently enabled/visible on the floorplan map.
+
 ## [1.0.3] - 2026-12-04
 
 ### Changed
