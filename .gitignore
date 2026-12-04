@@ -3,4 +3,4 @@ node_modules/
 *.log
 PROJECT_CONTEXT.md
 .agents/
-GEMINI.md
+PROJECT.md
