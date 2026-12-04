@@ -665,6 +665,22 @@ async function runCardTests() {
     throw new Error("Expected _restoreIgnoredEntities() to restore UI-ignored sensor while keeping config-excluded sensor hidden");
   }
   console.log("Assertion 16 (Issue #2: exclude_entities config & UI ignore/restore): PASSED");
+
+  // 17. Issue #3: header Active badge counts only map-visible sensors
+  const cntEl = new Cls();
+  cntEl.setConfig({ type: "custom:presence-zone-studio-card", title: "CountTest" });
+  cntEl.hass = makeHass();
+  if (!cntEl.shadowRoot.innerHTML.includes("Aktiv: 1 / 5")) {
+    throw new Error("Expected initial header badge Aktiv: 1 / 5");
+  }
+  cntEl._simplePrefs["binary_sensor.bewegungsmelder_flur_occupancy"].visible = false;
+  cntEl._simplePrefs["binary_sensor.bewegungsmelder_bad_occupancy"].visible = false;
+  cntEl._render(true);
+  const cntHtml = cntEl.shadowRoot.innerHTML;
+  if (!cntHtml.includes("Aktiv: 0 / 3") || !cntHtml.includes("Alle (5)") || !cntHtml.includes("Aktiv (1)")) {
+    throw new Error("Expected header badge Aktiv: 0 / 3 while sidebar tabs retain Alle (5) and Aktiv (1)");
+  }
+  console.log("Assertion 17 (Issue #3: header Active badge counts only map-visible sensors): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });

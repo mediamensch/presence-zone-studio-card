@@ -2218,6 +2218,11 @@ class PresenceZoneStudioCard extends HTMLElement {
       const activeLdCount = this._sensorOrder.filter((p) => this._hass?.states[`binary_sensor.${p}_presence`]?.state === "on").length;
       const totalActiveCount = activeSimpleCount + activeLdCount;
       const totalCount = this._simpleOrder.length + this._sensorOrder.length;
+      const mapVisibleSimple = this._simpleOrder.filter((eid) => Boolean(this._simplePrefs[eid]?.visible));
+      const mapVisibleLd = this._sensorOrder.filter((p) => this._sensorStates[p]?.visible !== false);
+      const mapActiveCount = mapVisibleSimple.filter((eid) => this._simpleSensors[eid]?.state === "on").length
+        + mapVisibleLd.filter((p) => this._hass?.states[`binary_sensor.${p}_presence`]?.state === "on").length;
+      const mapTotalCount = mapVisibleSimple.length + mapVisibleLd.length;
 
       const selSimple = selSimpleId ? this._simpleSensors[selSimpleId] : null;
       const selSimplePref = selSimpleId ? this._simplePrefs[selSimpleId] : null;
@@ -2342,7 +2347,7 @@ class PresenceZoneStudioCard extends HTMLElement {
             <div class="title-row">
               <svg class="card-logo" viewBox="0 0 64 64" aria-hidden="true"><rect x="2" y="2" width="60" height="60" rx="14" fill="#0b1929" stroke="#1e3a5f" stroke-width="2"/><circle cx="32" cy="34" r="17" fill="none" stroke="#0891b2" stroke-width="1.5" opacity="0.7"/><circle cx="32" cy="34" r="12" fill="none" stroke="#06b6d4" stroke-width="1.5" stroke-dasharray="3 2.5" opacity="0.8"/><circle cx="32" cy="34" r="6" fill="none" stroke="#22d3ee" stroke-width="1.8"/><path d="M13 28 L32 13 L51 28 M18 24 V50 H46 V24 M18 34 H26 M38 34 H46 M32 40 V50" fill="none" stroke="#f8fafc" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="34" r="2.6" fill="#ffffff" stroke="#06b6d4" stroke-width="1.6"/><circle cx="32" cy="13" r="2.2" fill="#00e5ff"/><circle cx="18" cy="50" r="2.2" fill="#00e5ff"/><circle cx="46" cy="50" r="2.2" fill="#00e5ff"/></svg>
               <h2 class="title">${escHtml(title)}</h2>
-              <span class="badge badge-simple">Aktiv: ${totalActiveCount} / ${totalCount}</span>
+              <span class="badge badge-simple">Aktiv: ${mapActiveCount} / ${mapTotalCount}</span>
               ${s ? `<span class="badge ${online ? "badge-online" : "badge-offline"}">${online ? "Zonen Online" : "Offline (Entwurf)"}</span>` : ""}
               ${dirty ? `<span class="badge badge-dirty">Ungespeichert</span>` : ""}
             </div>
