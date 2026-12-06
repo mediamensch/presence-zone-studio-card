@@ -83,6 +83,108 @@ function _buildBeamPoints(cx, cy, angleDeg, fovDeg, rPx) {
   return pts.join(" ");
 }
 
+function lsGetObj(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    const p = raw ? JSON.parse(raw) : null;
+    return p && typeof p === "object" && !Array.isArray(p) ? p : {};
+  } catch {
+    return {};
+  }
+}
+
+function lsSetObj(key, val) {
+  try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
+}
+
+function calcPointerAngle(cx, cy, pt, snap) {
+  let deg = (Math.atan2(pt.x - cx, -(pt.y - cy)) * 180) / Math.PI;
+  if (deg < 0) deg += 360;
+  return (snap ? Math.round(deg / 15) * 15 : Math.round(deg)) % 360;
+}
+
+const CARD_STYLES = `<style>
+  *,*::before,*::after{box-sizing:border-box;}
+  :host{display:block;width:100%;max-width:100%;overflow-x:hidden;font-family:system-ui,-apple-system,sans-serif;color:var(--primary-text-color,#e2e8f0);}
+  ha-card{width:100%;max-width:100%;overflow-x:hidden;background:var(--ha-card-background,var(--card-background-color,#1c1c1c));border-radius:16px;padding:14px;border:1px solid var(--ha-card-border-color,var(--divider-color,rgba(127,127,127,0.2)));}
+  .header,.title-row,.canvas-panel,.subbar,.room-bar,.sidebar,.box,.zone-tab,.simple-row,.field,.tr-ta,select,input[type="text"],input[type="number"],input[type="range"]{min-width:0;max-width:100%;}
+  .header,.title-row,.rf{display:flex;align-items:center;flex-wrap:wrap;}
+  .header{justify-content:space-between;gap:8px;margin-bottom:10px;}
+  .title-row{gap:8px;}
+  .card-logo{width:26px;height:26px;flex-shrink:0;display:block;border-radius:7px;}
+  .title{font-size:1.08rem;font-weight:700;margin:0;}
+  .badge{padding:2px 9px;border-radius:999px;font-size:0.74rem;font-weight:600;}
+  .badge-online{background:rgba(16,185,129,0.18);color:#34d399;border:1px solid rgba(16,185,129,0.4);}
+  .badge-offline{background:rgba(245,158,11,0.16);color:#fbbf24;border:1px solid rgba(245,158,11,0.38);}
+  .badge-dirty{background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.4);}
+  .badge-simple{background:rgba(34,197,94,0.16);color:#4ade80;border:1px solid rgba(34,197,94,0.38);}
+  select,input[type="text"],input[type="number"],input[type="range"]{background:var(--secondary-background-color,rgba(127,127,127,0.14));color:var(--primary-text-color,#f1f5f9);border:1px solid var(--divider-color,rgba(127,127,127,0.28));border-radius:8px;padding:6px 9px;font-size:0.84rem;width:100%;}
+  input[type="range"]{padding:0;border:none;background:transparent;}
+  button{background:var(--secondary-background-color,rgba(127,127,127,0.14));color:var(--primary-text-color,#e2e8f0);border:1px solid var(--divider-color,rgba(127,127,127,0.28));border-radius:8px;padding:5px 10px;font-size:0.8rem;font-weight:600;cursor:pointer;max-width:100%;}
+  button:hover{filter:brightness(1.12);}
+  button.active{background:#0284c7;border-color:#38bdf8;color:#ffffff;}
+  button.primary{background:#059669;border-color:#10b981;color:#ffffff;}
+  button.warn{background:rgba(239,68,68,0.18);border-color:rgba(239,68,68,0.45);color:#fca5a5;}
+  .layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,1fr);gap:14px;align-items:start;width:100%;min-width:0;}
+  .layout.no-sidebar{grid-template-columns:minmax(0,1fr);}
+  .canvas-panel{background:var(--ha-card-background,var(--card-background-color,transparent));border:1px solid var(--divider-color,rgba(127,127,127,0.22));border-radius:12px;padding:8px;}
+  .subbar,.room-bar{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;}
+  .subbar{align-items:center;}
+  .room-bar{width:100%;}
+  .room-btn{padding:4px 9px;font-size:0.75rem;border-radius:999px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;}
+  #floor-svg{width:100%;max-width:100%;height:auto;max-height:70vh;display:block;border-radius:8px;touch-action:none;user-select:none;background:var(--primary-background-color,transparent);cursor:grab;}
+  #floor-svg.placing{cursor:crosshair;}
+  .place-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;padding:7px 10px;border-radius:9px;background:rgba(2,132,199,0.22);border:1px solid #38bdf8;color:#e0f2fe;font-size:0.8rem;}
+  .hint{font-size:0.74rem;color:var(--secondary-text-color,#94a3b8);margin-top:6px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;}
+  .sidebar{display:flex;flex-direction:column;gap:10px;}
+  .box{background:var(--ha-card-background,var(--card-background-color,transparent));border:1px solid var(--divider-color,rgba(127,127,127,0.22));border-radius:12px;padding:10px;}
+  .box h3{margin:0 0 8px 0;font-size:0.85rem;color:var(--secondary-text-color,#94a3b8);text-transform:uppercase;letter-spacing:0.04em;}
+  .zone-tabs,.simple-list{display:flex;flex-direction:column;gap:5px;}
+  .zone-tabs{margin-bottom:8px;}
+  .zone-tab{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:9px;background:var(--secondary-background-color,rgba(127,127,127,0.08));border:1px solid var(--divider-color,rgba(127,127,127,0.2));cursor:pointer;text-align:left;width:100%;}
+  .zone-tab.selected{border-color:#38bdf8;background:rgba(2,132,199,0.22);}
+  .simple-list{max-height:290px;overflow-y:auto;}
+  .simple-row{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:8px;background:var(--secondary-background-color,rgba(127,127,127,0.08));border:1px solid var(--divider-color,rgba(127,127,127,0.2));}
+  .dot{width:9px;height:9px;border-radius:50%;flex-shrink:0;}
+  .grid-2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px;}
+  .field{display:flex;flex-direction:column;gap:3px;margin-bottom:7px;}
+  .field label{font-size:0.74rem;color:var(--secondary-text-color,#94a3b8);font-weight:600;}
+  .swatches{display:flex;gap:6px;flex-wrap:wrap;}
+  .swatch{width:22px;height:22px;border-radius:50%;border:2px solid transparent;padding:0;}
+  .swatch.active{border-color:#ffffff;transform:scale(1.1);}
+  .toast{margin-bottom:8px;padding:7px 10px;border-radius:8px;font-size:0.82rem;background:rgba(16,185,129,0.18);border:1px solid rgba(16,185,129,0.4);color:#6ee7b7;}
+  .toast.err{background:rgba(245,158,11,0.18);border-color:rgba(245,158,11,0.45);color:#fde68a;}
+  .tr-box{margin-bottom:10px;padding:9px;border-radius:10px;background:var(--secondary-background-color,rgba(127,127,127,0.1));border:1px solid var(--divider-color,rgba(56,189,248,0.35));}
+  .tr-ta{width:100%;background:var(--primary-background-color,rgba(0,0,0,0.2));color:var(--primary-text-color,#f1f5f9);border:1px solid var(--divider-color,rgba(127,127,127,0.28));border-radius:8px;padding:6px;font-size:0.72rem;font-family:monospace;resize:vertical;}
+  .rf{gap:5px;}
+  .sr-l{display:flex;align-items:center;gap:7px;min-width:0;flex:1;}
+  .el{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .sh0{flex-shrink:0;}
+  .mw0{min-width:0;}
+  .mb8{margin-bottom:8px;}
+  .mla{margin-left:auto;}
+  .sr-t{font-size:0.81rem;font-weight:600;}
+  .sr-e{font-size:0.67rem;color:var(--secondary-text-color,#64748b);}
+  .m-sub{font-size:0.7rem;color:var(--secondary-text-color,#94a3b8);}
+  .m-id{font-size:0.73rem;color:var(--secondary-text-color,#94a3b8);word-break:break-all;}
+  .fl{font-size:0.78rem;display:flex;align-items:center;gap:5px;cursor:pointer;}
+  .pe0,.pulse-ring,.rot-line,.pin-label,.srot-line{pointer-events:none;}
+  .nw{white-space:nowrap;}
+  .m7{font-size:0.74rem;color:var(--secondary-text-color,#94a3b8);}
+  .vis-lbl{font-size:0.72rem;color:var(--primary-text-color,#cbd5e1);display:flex;align-items:center;gap:3px;cursor:pointer;flex-shrink:0;}
+  @media (max-width: 980px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 680px) {
+    ha-card{padding:8px;border-radius:10px;}
+    .title{font-size:0.96rem;}
+    .canvas-panel{padding:6px;}
+    .room-bar{flex-wrap:wrap;gap:4px;}
+    .room-btn{padding:3px 8px;font-size:0.72rem;}
+    #floor-svg{max-height:62vh;}
+    button{padding:5px 8px;font-size:0.75rem;}
+    select{font-size:0.78rem;padding:5px 7px;}
+  }
+</style>`;
+
 class PresenceZoneStudioCard extends HTMLElement {
   constructor() {
     super();
@@ -125,8 +227,11 @@ class PresenceZoneStudioCard extends HTMLElement {
     this._editingRoomId = null;
     this._overviewScrollTop = 0;
     this._pendingHassRender = false;
+    this._focusTimer = null;
+    this._discoveryKey = "";
     this.shadowRoot?.addEventListener?.("focusout", () => {
-      setTimeout(() => {
+      clearTimeout(this._focusTimer);
+      this._focusTimer = setTimeout(() => {
         if (this._pendingHassRender && !this._isEditingFormField()) {
           this._pendingHassRender = false;
           this._render(false);
@@ -187,6 +292,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         this._configInitialized = true;
       }
       if (this._hass) {
+        this._discoveryKey = "";
         this._renderedUiSignature = "";
         this._renderedSignature = "";
         this.hass = this._hass;
@@ -215,6 +321,11 @@ class PresenceZoneStudioCard extends HTMLElement {
     window.removeEventListener("pointercancel", this._boundPointerUp);
     window.removeEventListener("resize", this._boundResize);
     clearTimeout(this._resizeTimer);
+    clearTimeout(this._statusTimer);
+    clearTimeout(this._focusTimer);
+    this._activePointers.clear();
+    this._drag = null;
+    this._pinch = null;
   }
 
   _onResize() {
@@ -232,25 +343,77 @@ class PresenceZoneStudioCard extends HTMLElement {
     }, 150);
   }
 
+  _buildDiscoveryKey(hass) {
+    const states = hass.states;
+    for (const p of this._sensorOrder) {
+      if (!states[`binary_sensor.${p}_presence`] && !this._sensors[p]?.zoneEntityIds?.some((id) => states[id])) return "";
+    }
+    for (const eid of this._simpleOrder) {
+      if (!states[eid]) return "";
+    }
+    const mapSig = this._mapOrder.map((mid) => {
+      const a = states[mid]?.attributes;
+      return `${mid}:${a?.entity_picture || ""}:${a?.calibration_points?.length || 0}:${a?.rooms ? Object.keys(a.rooms).length : 0}`;
+    }).join(",");
+    return [
+      Object.keys(states).length,
+      Object.keys(hass.entities || {}).length,
+      this._config?.map_entity || "",
+      JSON.stringify(this._config?.room_names || null),
+      [...this._getExcludedSet()].sort().join(","),
+      mapSig,
+    ].join("|");
+  }
+
+  _refreshLiveStates(states) {
+    for (const eid of this._simpleOrder) {
+      const info = this._simpleSensors[eid];
+      if (!info) continue;
+      if (states[eid]) info.state = states[eid].state;
+      for (const c of info.controls || []) {
+        if (states[c.entityId]) c.state = states[c.entityId].state;
+      }
+    }
+    for (const mid of this._mapOrder) {
+      const pic = states[mid]?.attributes?.entity_picture;
+      if (pic && this._maps[mid]) this._maps[mid].pictureUrl = pic;
+    }
+  }
+
   set hass(hass) {
     try {
       const prevHass = this._hass;
       this._hass = hass;
       if (!hass || !hass.states) return;
 
-      const discoveredSensors = this._discoverSensors(hass.states);
-      this._sensors = discoveredSensors.sensors;
-      this._sensorOrder = discoveredSensors.order;
+      const nextDiscKey = this._discoveryKey ? this._buildDiscoveryKey(hass) : "";
+      if (nextDiscKey && nextDiscKey === this._discoveryKey) {
+        this._refreshLiveStates(hass.states);
+      } else {
+        const discoveredSensors = this._discoverSensors(hass.states);
+        this._sensors = discoveredSensors.sensors;
+        this._sensorOrder = discoveredSensors.order;
 
-      const discoveredMaps = this._discoverMaps(hass.states);
-      this._maps = discoveredMaps.maps;
-      this._mapOrder = discoveredMaps.order;
-      if (!this._activeMapId || !this._maps[this._activeMapId]) {
-        const savedMap = this._globalPrefs.mapEntityId;
-        const cfgMap = this._config.map_entity;
-        if (cfgMap && this._maps[cfgMap]) this._activeMapId = cfgMap;
-        else if (savedMap && this._maps[savedMap]) this._activeMapId = savedMap;
-        else this._activeMapId = this._mapOrder[0] || null;
+        const discoveredMaps = this._discoverMaps(hass.states);
+        this._maps = discoveredMaps.maps;
+        this._mapOrder = discoveredMaps.order;
+        if (!this._activeMapId || !this._maps[this._activeMapId]) {
+          const savedMap = this._globalPrefs.mapEntityId;
+          const cfgMap = this._config.map_entity;
+          if (cfgMap && this._maps[cfgMap]) this._activeMapId = cfgMap;
+          else if (savedMap && this._maps[savedMap]) this._activeMapId = savedMap;
+          else this._activeMapId = this._mapOrder[0] || null;
+        }
+
+        for (const prefix of this._sensorOrder) {
+          this._ensureSensorDraft(prefix, hass.states);
+        }
+
+        const zonePrefixes = new Set(this._sensorOrder);
+        const simpleDisc = this._discoverSimpleSensors(hass.states, zonePrefixes, hass);
+        this._simpleSensors = simpleDisc.sensors;
+        this._simpleOrder = simpleDisc.order;
+        this._discoveryKey = this._buildDiscoveryKey(hass);
       }
 
       const customBg = this._getCustomBgConfig();
@@ -259,14 +422,6 @@ class PresenceZoneStudioCard extends HTMLElement {
         this._ensureMapImageLoaded(this._maps[this._activeMapId].pictureUrl);
       }
 
-      for (const prefix of this._sensorOrder) {
-        this._ensureSensorDraft(prefix, hass.states);
-      }
-
-      const zonePrefixes = new Set(this._sensorOrder);
-      const simpleDisc = this._discoverSimpleSensors(hass.states, zonePrefixes, hass);
-      this._simpleSensors = simpleDisc.sensors;
-      this._simpleOrder = simpleDisc.order;
       this._ensureSimplePlacements();
 
       if (this._selected) {
@@ -399,75 +554,36 @@ class PresenceZoneStudioCard extends HTMLElement {
   }
 
   _loadGlobalPrefs() {
-    const def = { showBeams: true, orientation: "auto", mapOpacity: 0.85, zoomRoomId: "all", mapEntityId: "", ignoredEntities: [], useVacuumRooms: null, hiddenRooms: [], customRooms: [] };
-    try {
-      const p0 = JSON.parse(localStorage.getItem(GLOBAL_STORAGE_KEY) || "null");
-      const p = p0 && typeof p0 === "object" && !Array.isArray(p0) ? p0 : {};
-      const sa = (a) => (Array.isArray(a) ? a.filter((v) => typeof v === "string" && v.trim()) : []);
-      const ok = (r) => r && typeof r.id === "string" && typeof r.name === "string" && ["minX", "minY", "maxX", "maxY"].every((k) => Number.isFinite(r[k]));
-      return {
-        showBeams: p.showBeams !== undefined ? p.showBeams !== false : (p.showSimple !== false),
-        orientation: p.orientation || "auto",
-        mapOpacity: typeof p.mapOpacity === "number" && p.mapOpacity >= 0.4 ? clamp(p.mapOpacity, 0.4, 1) : 0.85,
-        zoomRoomId: p.zoomRoomId || "all",
-        mapEntityId: p.mapEntityId || "",
-        ignoredEntities: sa(p.ignoredEntities),
-        useVacuumRooms: typeof p.useVacuumRooms === "boolean" ? p.useVacuumRooms : null,
-        hiddenRooms: sa(p.hiddenRooms),
-        customRooms: Array.isArray(p.customRooms) ? p.customRooms.filter(ok).map((r) => ({ id: r.id, name: r.name, areaId: typeof r.areaId === "string" ? r.areaId : "", minX: Math.min(r.minX, r.maxX), minY: Math.min(r.minY, r.maxY), maxX: Math.max(r.minX, r.maxX), maxY: Math.max(r.minY, r.maxY) })) : [],
-      };
-    } catch { return def; }
+    const p = lsGetObj(GLOBAL_STORAGE_KEY);
+    const sa = (a) => (Array.isArray(a) ? a.filter((v) => typeof v === "string" && v.trim()) : []);
+    const ok = (r) => r && typeof r.id === "string" && typeof r.name === "string" && ["minX", "minY", "maxX", "maxY"].every((k) => Number.isFinite(r[k]));
+    return {
+      showBeams: p.showBeams !== undefined ? p.showBeams !== false : (p.showSimple !== false),
+      orientation: p.orientation || "auto",
+      mapOpacity: typeof p.mapOpacity === "number" && p.mapOpacity >= 0.4 ? clamp(p.mapOpacity, 0.4, 1) : 0.85,
+      zoomRoomId: p.zoomRoomId || "all",
+      mapEntityId: p.mapEntityId || "",
+      ignoredEntities: sa(p.ignoredEntities),
+      useVacuumRooms: typeof p.useVacuumRooms === "boolean" ? p.useVacuumRooms : null,
+      hiddenRooms: sa(p.hiddenRooms),
+      customRooms: Array.isArray(p.customRooms) ? p.customRooms.filter(ok).map((r) => ({ id: r.id, name: r.name, areaId: typeof r.areaId === "string" ? r.areaId : "", minX: Math.min(r.minX, r.maxX), minY: Math.min(r.minY, r.maxY), maxX: Math.max(r.minX, r.maxX), maxY: Math.max(r.minY, r.maxY) })) : [],
+    };
   }
 
-  _saveGlobalPrefs() {
-    try {
-      localStorage.setItem(GLOBAL_STORAGE_KEY, JSON.stringify(this._globalPrefs));
-    } catch {
-      // ignore
-    }
-  }
-
-  _loadSimplePrefs() {
-    try {
-      const raw = localStorage.getItem(SIMPLE_STORAGE_KEY);
-      const p0 = raw ? JSON.parse(raw) : null;
-      return p0 && typeof p0 === "object" && !Array.isArray(p0) ? p0 : {};
-    } catch {
-      return {};
-    }
-  }
-
-  _saveSimplePrefs() {
-    try {
-      localStorage.setItem(SIMPLE_STORAGE_KEY, JSON.stringify(this._simplePrefs));
-    } catch {
-      // ignore
-    }
-  }
-
-  _loadSensorLocal(prefix) {
-    try {
-      const raw = localStorage.getItem(`${STORAGE_PREFIX}${prefix}`);
-      const p0 = raw ? JSON.parse(raw) : null;
-      return p0 && typeof p0 === "object" && !Array.isArray(p0) ? p0 : {};
-    } catch {
-      return {};
-    }
-  }
+  _saveGlobalPrefs() { lsSetObj(GLOBAL_STORAGE_KEY, this._globalPrefs); }
+  _loadSimplePrefs() { return lsGetObj(SIMPLE_STORAGE_KEY); }
+  _saveSimplePrefs() { lsSetObj(SIMPLE_STORAGE_KEY, this._simplePrefs); }
+  _loadSensorLocal(prefix) { return lsGetObj(`${STORAGE_PREFIX}${prefix}`); }
 
   _saveSensorLocal(prefix) {
     const st = this._sensorStates[prefix];
     if (!st) return;
-    try {
-      localStorage.setItem(`${STORAGE_PREFIX}${prefix}`, JSON.stringify({
-        zones: st.zones,
-        mount: st.mount,
-        mapLabel: st.mapLabel,
-        visible: st.visible !== false,
-      }));
-    } catch {
-      // ignore
-    }
+    lsSetObj(`${STORAGE_PREFIX}${prefix}`, {
+      zones: st.zones,
+      mount: st.mount,
+      mapLabel: st.mapLabel,
+      visible: st.visible !== false,
+    });
   }
 
   _exportSettingsData() {
@@ -592,7 +708,7 @@ class PresenceZoneStudioCard extends HTMLElement {
           }
         }
         const savedObj = { zones, mount, mapLabel, visible };
-        try { localStorage.setItem(`${STORAGE_PREFIX}${prefix}`, JSON.stringify(savedObj)); } catch {}
+        lsSetObj(`${STORAGE_PREFIX}${prefix}`, savedObj);
         if (this._sensorStates[prefix]) this._sensorStates[prefix] = savedObj;
         else if (this._sensors[prefix] && this._hass?.states) this._ensureSensorDraft(prefix, this._hass.states);
       }
@@ -670,6 +786,7 @@ class PresenceZoneStudioCard extends HTMLElement {
     this._saveGlobalPrefs();
     this._selected = null;
     this._placeMode = null;
+    this._discoveryKey = "";
     this._renderedUiSignature = "";
     this._renderedSignature = "";
     if (this._hass) this.hass = this._hass;
@@ -680,6 +797,7 @@ class PresenceZoneStudioCard extends HTMLElement {
   _restoreIgnoredEntities() {
     this._globalPrefs.ignoredEntities = [];
     this._saveGlobalPrefs();
+    this._discoveryKey = "";
     this._renderedUiSignature = "";
     this._renderedSignature = "";
     if (this._hass) this.hass = this._hass;
@@ -782,6 +900,31 @@ class PresenceZoneStudioCard extends HTMLElement {
       excludedBinary.add(`binary_sensor.${p}_still_target`);
     }
 
+    const ctrlPrio = { switch: 0, select: 1, number: 2, button: 3 };
+    const byDevice = new Map();
+    const noDevice = [];
+    for (const [eid, st] of Object.entries(states)) {
+      const dot = eid.indexOf(".");
+      if (dot < 0) continue;
+      const domain = eid.slice(0, dot);
+      if (!(domain in ctrlPrio) || /_(internet_access|internetzugang)$/i.test(eid)) continue;
+      const regDevId = hass?.entities?.[eid]?.device_id || null;
+      if (regDevId) {
+        let list = byDevice.get(regDevId);
+        if (!list) { list = []; byDevice.set(regDevId, list); }
+        list.push([eid, st, domain]);
+      } else {
+        noDevice.push([eid, st, domain, eid.slice(dot + 1)]);
+      }
+    }
+    const ctrlIndex = { byDevice, noDevice, prio: ctrlPrio };
+
+    const areaFallbacks = [
+      ["wohnzimmer", "Wohnzimmer"], ["schlafzimmer", "Schlafzimmer"],
+      ["badezimmer", "Bad"], ["toilette", "Toilette"],
+      ["kuche", "Küche"], ["küche", "Küche"], ["flur", "Flur"],
+    ];
+
     const sensors = {};
     for (const [eid, st] of Object.entries(states)) {
       if (!eid.startsWith("binary_sensor.")) continue;
@@ -801,12 +944,9 @@ class PresenceZoneStudioCard extends HTMLElement {
       }
       if (!areaName) {
         const lower = eid.toLowerCase();
-        if (lower.includes("wohnzimmer")) areaName = "Wohnzimmer";
-        else if (lower.includes("schlafzimmer")) areaName = "Schlafzimmer";
-        else if (lower.includes("badezimmer") || /_bad_|_bad$/.test(lower)) areaName = "Bad";
-        else if (lower.includes("toilette")) areaName = "Toilette";
-        else if (lower.includes("kuche") || lower.includes("küche")) areaName = "Küche";
-        else if (lower.includes("flur")) areaName = "Flur";
+        const found = areaFallbacks.find(([kw]) => lower.includes(kw));
+        if (found) areaName = found[1];
+        else if (/_bad_|_bad$/.test(lower)) areaName = "Bad";
       }
 
       const rawFn = (st.attributes?.friendly_name || eid).trim();
@@ -815,7 +955,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         defaultLabel = `${defaultLabel} (${areaName})`;
       }
 
-      const devCtrl = this._discoverDeviceControls(eid, states, hass, rawFn);
+      const devCtrl = this._discoverDeviceControls(eid, states, hass, rawFn, ctrlIndex);
       const defaultVisible = !(/geofencing|ist_jemand_zu_hause/i.test(eid));
       sensors[eid] = {
         entityId: eid,
@@ -847,24 +987,33 @@ class PresenceZoneStudioCard extends HTMLElement {
     return 1;
   }
 
-  _discoverDeviceControls(entityId, states, hass, parentFriendlyName) {
+  _discoverDeviceControls(entityId, states, hass, parentFriendlyName, ctrlIndex) {
     const devId = hass?.entities?.[entityId]?.device_id || null;
     const basePrefix = entityId.replace(/^binary_sensor\./, "").replace(/_(occupancy|motion|presence)$/, "");
     const devBaseName = String(parentFriendlyName || "").replace(/\s+(Belegung|Presence|Occupancy|Motion|Bewegung)$/i, "").trim();
-    const prio = { switch: 0, select: 1, number: 2, button: 3 };
+    const prio = ctrlIndex?.prio || { switch: 0, select: 1, number: 2, button: 3 };
     const controls = [];
 
-    for (const [eid, st] of Object.entries(states)) {
-      const dot = eid.indexOf(".");
-      if (dot < 0) continue;
-      const domain = eid.slice(0, dot);
-      if (!(domain in prio)) continue;
-      if (/_(internet_access|internetzugang)$/i.test(eid)) continue;
+    let candidates;
+    if (ctrlIndex) {
+      candidates = devId
+        ? (ctrlIndex.byDevice.get(devId) || [])
+        : ctrlIndex.noDevice.filter(([, , , slug]) => slug.startsWith(`${basePrefix}_`));
+    } else {
+      candidates = [];
+      for (const [eid, st] of Object.entries(states)) {
+        const dot = eid.indexOf(".");
+        if (dot < 0) continue;
+        const domain = eid.slice(0, dot);
+        if (!(domain in prio) || /_(internet_access|internetzugang)$/i.test(eid)) continue;
+        const regDevId = hass?.entities?.[eid]?.device_id || null;
+        if (devId ? regDevId === devId : eid.slice(dot + 1).startsWith(`${basePrefix}_`)) {
+          candidates.push([eid, st, domain]);
+        }
+      }
+    }
 
-      const regDevId = hass?.entities?.[eid]?.device_id || null;
-      const sameDevice = devId ? regDevId === devId : eid.slice(dot + 1).startsWith(`${basePrefix}_`);
-      if (!sameDevice) continue;
-
+    for (const [eid, st, domain] of candidates) {
       const attrs = st.attributes || {};
       let label = String(attrs.friendly_name || eid).trim();
       if (devBaseName && label.toLowerCase().startsWith(devBaseName.toLowerCase())) {
@@ -915,6 +1064,17 @@ class PresenceZoneStudioCard extends HTMLElement {
     };
   }
 
+  _syncSimpleRange(eid, fallbackMm) {
+    const rMeta = this._getSimpleRangeMeta(eid);
+    if (rMeta) {
+      const hwVal = parseFloat(this._hass?.states?.[rMeta.entityId]?.state);
+      if (Number.isFinite(hwVal) && hwVal > 0) {
+        return clamp(roundInt(hwVal * rMeta.factor), rMeta.minMm, rMeta.maxMm);
+      }
+    }
+    return fallbackMm;
+  }
+
   _ensureSimplePlacements() {
     const map = this._activeMapId ? this._maps[this._activeMapId] : null;
     const roomCounts = {};
@@ -933,14 +1093,8 @@ class PresenceZoneStudioCard extends HTMLElement {
         if (typeof existing.angleDeg !== "number") { existing.angleDeg = 0; changed = true; }
         if (typeof existing.fovDeg !== "number") { existing.fovDeg = 100; changed = true; }
         if (typeof existing.rangeMm !== "number") { existing.rangeMm = info.kind === "motion" ? 1300 : 2200; changed = true; }
-        const rMeta = this._getSimpleRangeMeta(eid);
-        if (rMeta) {
-          const hwVal = parseFloat(this._hass?.states?.[rMeta.entityId]?.state);
-          if (Number.isFinite(hwVal) && hwVal > 0) {
-            const mm = clamp(roundInt(hwVal * rMeta.factor), rMeta.minMm, rMeta.maxMm);
-            if (existing.rangeMm !== mm) { existing.rangeMm = mm; changed = true; }
-          }
-        }
+        const syncedMm = this._syncSimpleRange(eid, existing.rangeMm);
+        if (syncedMm !== existing.rangeMm) { existing.rangeMm = syncedMm; changed = true; }
         continue;
       }
 
@@ -963,12 +1117,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       const offsets = [[0, 0], [-38, -28], [38, -28], [-38, 32], [38, 32], [0, -48], [0, 48]];
       const off = offsets[idxInRoom % offsets.length];
 
-      const rMetaInit = this._getSimpleRangeMeta(eid);
-      const hwInit = rMetaInit ? parseFloat(this._hass?.states?.[rMetaInit.entityId]?.state) : NaN;
-      const initRangeMm = Number.isFinite(hwInit) && hwInit > 0
-        ? clamp(roundInt(hwInit * rMetaInit.factor), rMetaInit.minMm, rMetaInit.maxMm)
-        : (typeof existing?.rangeMm === "number" ? existing.rangeMm : (info.kind === "motion" ? 1300 : 2200));
-
+      const fallbackMm = typeof existing?.rangeMm === "number" ? existing.rangeMm : (info.kind === "motion" ? 1300 : 2200);
       this._simplePrefs[eid] = {
         mapX: Math.round(baseX + off[0]),
         mapY: Math.round(baseY + off[1]),
@@ -979,7 +1128,7 @@ class PresenceZoneStudioCard extends HTMLElement {
           : (info.kind === "motion" ? "circle" : "beam"),
         angleDeg: typeof existing?.angleDeg === "number" ? existing.angleDeg : 0,
         fovDeg: typeof existing?.fovDeg === "number" ? existing.fovDeg : 100,
-        rangeMm: initRangeMm,
+        rangeMm: this._syncSimpleRange(eid, fallbackMm),
       };
       changed = true;
     }
@@ -1615,43 +1764,30 @@ class PresenceZoneStudioCard extends HTMLElement {
     }
   }
 
-  async _setNumberEntity(entityId, value) {
-    if (!this._hass || !entityId) return;
+  async _callService(domain, service, data, okMsg) {
+    if (!this._hass || !data?.entity_id) return;
     try {
-      await this._hass.callService("number", "set_value", { entity_id: entityId, value: Number(value) });
-      this._setStatus(`Wert für ${entityId} aktualisiert.`);
+      await this._hass.callService(domain, service, data);
+      if (okMsg) this._setStatus(okMsg);
     } catch (err) {
       this._setStatus(`Fehler: ${err?.message || err}`, true);
     }
   }
 
-  async _toggleSwitch(entityId) {
-    if (!this._hass || !entityId) return;
-    try {
-      await this._hass.callService("switch", "toggle", { entity_id: entityId });
-    } catch (err) {
-      this._setStatus(`Fehler: ${err?.message || err}`, true);
-    }
+  _setNumberEntity(entityId, value) {
+    return this._callService("number", "set_value", { entity_id: entityId, value: Number(value) }, `Wert für ${entityId} aktualisiert.`);
   }
 
-  async _pressButton(entityId) {
-    if (!this._hass || !entityId) return;
-    try {
-      await this._hass.callService("button", "press", { entity_id: entityId });
-      this._setStatus("Befehl gesendet.");
-    } catch (err) {
-      this._setStatus(`Fehler: ${err?.message || err}`, true);
-    }
+  _toggleSwitch(entityId) {
+    return this._callService("switch", "toggle", { entity_id: entityId });
   }
 
-  async _selectOption(entityId, option) {
-    if (!this._hass || !entityId) return;
-    try {
-      await this._hass.callService("select", "select_option", { entity_id: entityId, option });
-      this._setStatus(`Option für ${entityId} gesetzt.`);
-    } catch (err) {
-      this._setStatus(`Fehler: ${err?.message || err}`, true);
-    }
+  _pressButton(entityId) {
+    return this._callService("button", "press", { entity_id: entityId }, "Befehl gesendet.");
+  }
+
+  _selectOption(entityId, option) {
+    return this._callService("select", "select_option", { entity_id: entityId, option }, `Option für ${entityId} gesetzt.`);
   }
 
   _onPointerDownSvg(e) {
@@ -1825,9 +1961,7 @@ class PresenceZoneStudioCard extends HTMLElement {
     if (d.kind === "simple-rotate") {
       const pref = this._simplePrefs[d.eid];
       if (pref) {
-        let deg = (Math.atan2(svgPt.x - pref.mapX, -(svgPt.y - pref.mapY)) * 180) / Math.PI;
-        if (deg < 0) deg += 360;
-        pref.angleDeg = (e.shiftKey ? Math.round(deg / 15) * 15 : Math.round(deg)) % 360;
+        pref.angleDeg = calcPointerAngle(pref.mapX, pref.mapY, svgPt, e.shiftKey);
         this._liveUpdateSimpleSvg(d.eid, viewCfg);
       }
       return;
@@ -1869,9 +2003,7 @@ class PresenceZoneStudioCard extends HTMLElement {
 
     if (d.kind === "sensor-rotate") {
       const m = this._sensorStates[prefix].mount;
-      let deg = (Math.atan2(svgPt.x - m.mapX, -(svgPt.y - m.mapY)) * 180) / Math.PI;
-      if (deg < 0) deg += 360;
-      m.angleDeg = (e.shiftKey ? Math.round(deg / 15) * 15 : Math.round(deg)) % 360;
+      m.angleDeg = calcPointerAngle(m.mapX, m.mapY, svgPt, e.shiftKey);
       this._liveUpdateSvg();
       return;
     }
@@ -2015,6 +2147,15 @@ class PresenceZoneStudioCard extends HTMLElement {
     if (angleVal) angleVal.textContent = `${roundInt(pref.angleDeg)}°`;
   }
 
+  _zoneSvgCorners(z, prefix, vc) {
+    const c1 = this._localToSvg(z.x1, z.y1, prefix, vc);
+    const c2 = this._localToSvg(z.x2, z.y1, prefix, vc);
+    const c3 = this._localToSvg(z.x2, z.y2, prefix, vc);
+    const c4 = this._localToSvg(z.x1, z.y2, prefix, vc);
+    const ctr = this._localToSvg((z.x1 + z.x2) / 2, (z.y1 + z.y2) / 2, prefix, vc);
+    return { pts: [c1, c2, c3, c4], ctr };
+  }
+
   _fovPts(prefix, vc, rMm, step, withOrigin) {
     const pts = withOrigin ? [this._localToSvg(0, 0, prefix, vc)] : [];
     for (let a = -60; a <= 60; a += step) {
@@ -2067,19 +2208,15 @@ class PresenceZoneStudioCard extends HTMLElement {
       const poly = g(`#zone-poly-${prefix}-${idx}`);
       const lbl = g(`#zone-lbl-${prefix}-${idx}`);
       if (poly) {
-        const c1 = this._localToSvg(z.x1, z.y1, prefix, vc);
-        const c2 = this._localToSvg(z.x2, z.y1, prefix, vc);
-        const c3 = this._localToSvg(z.x2, z.y2, prefix, vc);
-        const c4 = this._localToSvg(z.x1, z.y2, prefix, vc);
-        sa(poly, "points", p2s([c1, c2, c3, c4]));
-        const ctr = this._localToSvg((z.x1 + z.x2) / 2, (z.y1 + z.y2) / 2, prefix, vc);
+        const { pts, ctr } = this._zoneSvgCorners(z, prefix, vc);
+        sa(poly, "points", p2s(pts));
         if (lbl) {
           sa(lbl, "x", f(ctr.x)); sa(lbl, "y", f(ctr.y));
           if (vc.rotate90) sa(lbl, "transform", `rotate(-90 ${f(ctr.x)} ${f(ctr.y)})`);
         }
-        for (const [ck, pt] of [["bl", c1], ["br", c2], ["tr", c3], ["tl", c4]]) {
+        for (const [i, ck] of ["bl", "br", "tr", "tl"].entries()) {
           const ch = g(`#corner-${prefix}-${idx}-${ck}`);
-          if (ch) { sa(ch, "cx", f(pt.x)); sa(ch, "cy", f(pt.y)); }
+          if (ch) { sa(ch, "cx", f(pts[i].x)); sa(ch, "cy", f(pts[i].y)); }
         }
       }
     }
@@ -2268,10 +2405,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       for (const idx of s.zoneIndices) {
         const z = draft.zones[idx];
         if (isZoneEmpty(z)) continue;
-        const c1 = this._localToSvg(z.x1, z.y1, prefix, vc);
-        const c2 = this._localToSvg(z.x2, z.y1, prefix, vc);
-        const c3 = this._localToSvg(z.x2, z.y2, prefix, vc);
-        const c4 = this._localToSvg(z.x1, z.y2, prefix, vc);
+        const { pts, ctr: center } = this._zoneSvgCorners(z, prefix, vc);
         const cNum = z.counterEntityId ? parseFloat(this._hass?.states?.[z.counterEntityId]?.state) : 0;
         const hit = !isDeadzone && (targets.some((t) => this._pointInZone(t.lx, t.ly, z)) || (Number.isFinite(cNum) && cNum > 0));
         const zoneSel = isSel && idx === this._selectedZoneIdx;
@@ -2282,14 +2416,12 @@ class PresenceZoneStudioCard extends HTMLElement {
         const zDash = isDeadzone ? ` stroke-dasharray="${su * 4} ${su * 2.5}"` : "";
         const zoneInt = isSel ? `data-drag="zone-move" data-zone="${idx}" style="cursor:move;"` : pe;
 
-        zonesAndFovSvg += `<polygon id="zone-poly-${prefix}-${idx}" points="${p2s([c1, c2, c3, c4])}" fill="${zFill}" fill-opacity="${fillOp}" stroke="${zStroke}" stroke-width="${strokeW}"${zDash} ${zoneInt} />`;
-
-        const center = this._localToSvg((z.x1 + z.x2) / 2, (z.y1 + z.y2) / 2, prefix, vc);
+        zonesAndFovSvg += `<polygon id="zone-poly-${prefix}-${idx}" points="${p2s(pts)}" fill="${zFill}" fill-opacity="${fillOp}" stroke="${zStroke}" stroke-width="${strokeW}"${zDash} ${zoneInt} />`;
         zonesAndFovSvg += `<text id="zone-lbl-${prefix}-${idx}" x="${f(center.x)}" y="${f(center.y)}"${txtRot(center.x, center.y)} fill="#f8fafc" font-size="${f(isSel ? fSz : fSz * 0.85)}" font-weight="700" text-anchor="middle" dominant-baseline="middle" ${pe} style="paint-order:stroke;stroke:#0f172a;stroke-width:${su * 2.1}px;">${isDeadzone ? "🚫 " : ""}${escHtml(z.name)}${hit ? " ●" : ""}</text>`;
 
         if (zoneSel) {
-          for (const [k, pt] of [["bl", c1], ["br", c2], ["tr", c3], ["tl", c4]]) {
-            zonesAndFovSvg += `<circle id="corner-${prefix}-${idx}-${k}" cx="${f(pt.x)}" cy="${f(pt.y)}" r="${f(hR)}" fill="#ffffff" stroke="${z.color}" stroke-width="${su * 1.3}" data-drag="zone-corner" data-zone="${idx}" data-corner="${k}" style="cursor:pointer;" />`;
+          for (const [i, k] of ["bl", "br", "tr", "tl"].entries()) {
+            zonesAndFovSvg += `<circle id="corner-${prefix}-${idx}-${k}" cx="${f(pts[i].x)}" cy="${f(pts[i].y)}" r="${f(hR)}" fill="#ffffff" stroke="${z.color}" stroke-width="${su * 1.3}" data-drag="zone-corner" data-zone="${idx}" data-corner="${k}" style="cursor:pointer;" />`;
           }
         }
       }
@@ -2421,89 +2553,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       const prevList = this.shadowRoot.querySelector(".simple-list");
       if (prevList && prevList.scrollTop > 0) this._overviewScrollTop = prevList.scrollTop;
 
-      this.shadowRoot.innerHTML = `
-        <style>
-          *,*::before,*::after{box-sizing:border-box;}
-          :host{display:block;width:100%;max-width:100%;overflow-x:hidden;font-family:system-ui,-apple-system,sans-serif;color:var(--primary-text-color,#e2e8f0);}
-          ha-card{width:100%;max-width:100%;overflow-x:hidden;background:var(--ha-card-background,var(--card-background-color,#1c1c1c));border-radius:16px;padding:14px;border:1px solid var(--ha-card-border-color,var(--divider-color,rgba(127,127,127,0.2)));}
-          .header,.title-row,.canvas-panel,.subbar,.room-bar,.sidebar,.box,.zone-tab,.simple-row,.field,.tr-ta,select,input[type="text"],input[type="number"],input[type="range"]{min-width:0;max-width:100%;}
-          .header,.title-row,.rf{display:flex;align-items:center;flex-wrap:wrap;}
-          .header{justify-content:space-between;gap:8px;margin-bottom:10px;}
-          .title-row{gap:8px;}
-          .card-logo{width:26px;height:26px;flex-shrink:0;display:block;border-radius:7px;}
-          .title{font-size:1.08rem;font-weight:700;margin:0;}
-          .badge{padding:2px 9px;border-radius:999px;font-size:0.74rem;font-weight:600;}
-          .badge-online{background:rgba(16,185,129,0.18);color:#34d399;border:1px solid rgba(16,185,129,0.4);}
-          .badge-offline{background:rgba(245,158,11,0.16);color:#fbbf24;border:1px solid rgba(245,158,11,0.38);}
-          .badge-dirty{background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.4);}
-          .badge-simple{background:rgba(34,197,94,0.16);color:#4ade80;border:1px solid rgba(34,197,94,0.38);}
-          select,input[type="text"],input[type="number"],input[type="range"]{background:var(--secondary-background-color,rgba(127,127,127,0.14));color:var(--primary-text-color,#f1f5f9);border:1px solid var(--divider-color,rgba(127,127,127,0.28));border-radius:8px;padding:6px 9px;font-size:0.84rem;width:100%;}
-          input[type="range"]{padding:0;border:none;background:transparent;}
-          button{background:var(--secondary-background-color,rgba(127,127,127,0.14));color:var(--primary-text-color,#e2e8f0);border:1px solid var(--divider-color,rgba(127,127,127,0.28));border-radius:8px;padding:5px 10px;font-size:0.8rem;font-weight:600;cursor:pointer;max-width:100%;}
-          button:hover{filter:brightness(1.12);}
-          button.active{background:#0284c7;border-color:#38bdf8;color:#ffffff;}
-          button.primary{background:#059669;border-color:#10b981;color:#ffffff;}
-          button.warn{background:rgba(239,68,68,0.18);border-color:rgba(239,68,68,0.45);color:#fca5a5;}
-          .layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,1fr);gap:14px;align-items:start;width:100%;min-width:0;}
-          .layout.no-sidebar{grid-template-columns:minmax(0,1fr);}
-          .canvas-panel{background:var(--ha-card-background,var(--card-background-color,transparent));border:1px solid var(--divider-color,rgba(127,127,127,0.22));border-radius:12px;padding:8px;}
-          .subbar,.room-bar{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;}
-          .subbar{align-items:center;}
-          .room-bar{width:100%;}
-          .room-btn{padding:4px 9px;font-size:0.75rem;border-radius:999px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;}
-          #floor-svg{width:100%;max-width:100%;height:auto;max-height:70vh;display:block;border-radius:8px;touch-action:none;user-select:none;background:var(--primary-background-color,transparent);cursor:grab;}
-          #floor-svg.placing{cursor:crosshair;}
-          .place-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;padding:7px 10px;border-radius:9px;background:rgba(2,132,199,0.22);border:1px solid #38bdf8;color:#e0f2fe;font-size:0.8rem;}
-          .hint{font-size:0.74rem;color:var(--secondary-text-color,#94a3b8);margin-top:6px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;}
-          .sidebar{display:flex;flex-direction:column;gap:10px;}
-          .box{background:var(--ha-card-background,var(--card-background-color,transparent));border:1px solid var(--divider-color,rgba(127,127,127,0.22));border-radius:12px;padding:10px;}
-          .box h3{margin:0 0 8px 0;font-size:0.85rem;color:var(--secondary-text-color,#94a3b8);text-transform:uppercase;letter-spacing:0.04em;}
-          .zone-tabs,.simple-list{display:flex;flex-direction:column;gap:5px;}
-          .zone-tabs{margin-bottom:8px;}
-          .zone-tab{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:9px;background:var(--secondary-background-color,rgba(127,127,127,0.08));border:1px solid var(--divider-color,rgba(127,127,127,0.2));cursor:pointer;text-align:left;width:100%;}
-          .zone-tab.selected{border-color:#38bdf8;background:rgba(2,132,199,0.22);}
-          .simple-list{max-height:290px;overflow-y:auto;}
-          .simple-row{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:8px;background:var(--secondary-background-color,rgba(127,127,127,0.08));border:1px solid var(--divider-color,rgba(127,127,127,0.2));}
-          .dot{width:9px;height:9px;border-radius:50%;flex-shrink:0;}
-          .grid-2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px;}
-          .field{display:flex;flex-direction:column;gap:3px;margin-bottom:7px;}
-          .field label{font-size:0.74rem;color:var(--secondary-text-color,#94a3b8);font-weight:600;}
-          .swatches{display:flex;gap:6px;flex-wrap:wrap;}
-          .swatch{width:22px;height:22px;border-radius:50%;border:2px solid transparent;padding:0;}
-          .swatch.active{border-color:#ffffff;transform:scale(1.1);}
-          .toast{margin-bottom:8px;padding:7px 10px;border-radius:8px;font-size:0.82rem;background:rgba(16,185,129,0.18);border:1px solid rgba(16,185,129,0.4);color:#6ee7b7;}
-          .toast.err{background:rgba(245,158,11,0.18);border-color:rgba(245,158,11,0.45);color:#fde68a;}
-          .tr-box{margin-bottom:10px;padding:9px;border-radius:10px;background:var(--secondary-background-color,rgba(127,127,127,0.1));border:1px solid var(--divider-color,rgba(56,189,248,0.35));}
-          .tr-ta{width:100%;background:var(--primary-background-color,rgba(0,0,0,0.2));color:var(--primary-text-color,#f1f5f9);border:1px solid var(--divider-color,rgba(127,127,127,0.28));border-radius:8px;padding:6px;font-size:0.72rem;font-family:monospace;resize:vertical;}
-          .rf{gap:5px;}
-          .sr-l{display:flex;align-items:center;gap:7px;min-width:0;flex:1;}
-          .el{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-          .sh0{flex-shrink:0;}
-          .mw0{min-width:0;}
-          .mb8{margin-bottom:8px;}
-          .mla{margin-left:auto;}
-          .sr-t{font-size:0.81rem;font-weight:600;}
-          .sr-e{font-size:0.67rem;color:var(--secondary-text-color,#64748b);}
-          .m-sub{font-size:0.7rem;color:var(--secondary-text-color,#94a3b8);}
-          .m-id{font-size:0.73rem;color:var(--secondary-text-color,#94a3b8);word-break:break-all;}
-          .fl{font-size:0.78rem;display:flex;align-items:center;gap:5px;cursor:pointer;}
-          .pe0,.pulse-ring,.rot-line,.pin-label,.srot-line{pointer-events:none;}
-          .nw{white-space:nowrap;}
-          .m7{font-size:0.74rem;color:var(--secondary-text-color,#94a3b8);}
-          .vis-lbl{font-size:0.72rem;color:var(--primary-text-color,#cbd5e1);display:flex;align-items:center;gap:3px;cursor:pointer;flex-shrink:0;}
-          @media (max-width: 980px) { .layout { grid-template-columns: minmax(0, 1fr); } }
-          @media (max-width: 680px) {
-            ha-card{padding:8px;border-radius:10px;}
-            .title{font-size:0.96rem;}
-            .canvas-panel{padding:6px;}
-            .room-bar{flex-wrap:wrap;gap:4px;}
-            .room-btn{padding:3px 8px;font-size:0.72rem;}
-            #floor-svg{max-height:62vh;}
-            button{padding:5px 8px;font-size:0.75rem;}
-            select{font-size:0.78rem;padding:5px 7px;}
-          }
-        </style>
-
+      this.shadowRoot.innerHTML = `${CARD_STYLES}
         <ha-card>
           <div class="header">
             <div class="title-row">
@@ -2560,259 +2610,9 @@ class PresenceZoneStudioCard extends HTMLElement {
             </div>
 
             ${this._sidebarHidden ? "" : `<div class="sidebar">
-              ${s ? `
-                <div class="box">
-                  <h3>${escHtml(s.label)} bearbeiten</h3>
-                  <div class="rf mb8">
-                    ${viewCfg.mode === "map" ? `<button id="btn-place-sel" class="${this._placeMode ? "active" : ""}">${this._placeMode ? "Abbrechen" : "📍 Platzieren"}</button>` : ""}
-                    <button id="btn-demo" class="${this._demoMode ? "active" : ""}">${this._demoMode ? "Demo: AN" : "Demo: AUS"}</button>
-                    <button id="btn-reload">Laden</button>
-                    <button id="btn-upload" class="primary">Speichern</button>
-                    <button id="btn-ignore-sel" class="warn" title="Sensor aus Liste und Karte ausblenden">Ignorieren</button>
-                    <button id="btn-back-view" class="mla">Zurück</button>
-                  </div>
-                  <div class="field"><label>Name auf der Karte</label><input id="inp-ld-label" type="text" value="${escHtml(typeof draft.mapLabel === "string" ? draft.mapLabel : s.label)}" placeholder="Leer = ohne Text auf Karte" /></div>
-                  ${viewCfg.mode === "map" ? `
-                    <div class="field">
-                      <label>Beamrichtung: <span id="val-angle">${roundInt(draft.mount.angleDeg)}°</span></label>
-                      <input id="inp-angle" type="range" min="0" max="359" step="1" value="${roundInt(draft.mount.angleDeg)}" />
-                    </div>
-                    <div class="rf">
-                      <button data-rot="-90">-90°</button><button data-rot="-15">-15°</button><button data-rot="15">+15°</button><button data-rot="90">+90°</button>
-                      <label class="fl mla"><input id="chk-mirror" type="checkbox" ${draft.mount.mirrorX ? "checked" : ""} /> X spiegeln</label>
-                    </div>
-                  ` : ""}
-                  <div class="rf" style="margin-top:6px;">
-                    <label class="fl"><input id="chk-ld-sel-vis" type="checkbox" ${draft.visible !== false ? "checked" : ""} /> Auf Karte anzeigen</label>
-                  </div>
-                  <div class="m-id" style="margin-top:6px;">Entität: <code>binary_sensor.${escHtml(s.prefix)}_presence</code></div>
-                </div>
-
-                <div class="box">
-                  <h3>Zonen (${s.zoneIndices.length})</h3>
-                  <div class="zone-tabs">
-                    ${s.zoneIndices.map((idx) => {
-                      const z = draft.zones[idx];
-                      const hitCount = targets.filter((t) => this._pointInZone(t.lx, t.ly, z)).length;
-                      const cState = z.counterEntityId ? this._hass?.states?.[z.counterEntityId]?.state : null;
-                      const empty = isZoneEmpty(z);
-                      return `<button class="zone-tab ${idx === this._selectedZoneIdx ? "selected" : ""}" data-select-zone="${idx}">
-                        <span class="sr-l"><span class="dot" style="background:${escHtml(z.color)};"></span><span class="el" style="font-weight:600;">${idx}. ${escHtml(z.name)}</span></span>
-                        <span class="m7 nw">${empty ? "inaktiv" : `${z.x2 - z.x1}×${z.y2 - z.y1} mm`}${this._demoMode ? ` · ${hitCount}` : (cState && cState !== "unavailable" ? ` · ${cState}` : "")}</span>
-                      </button>`;
-                    }).join("")}
-                  </div>
-                  <div class="field"><label>Zonenname</label><input id="inp-zone-name" type="text" value="${escHtml(az.name)}" /></div>
-                  <div class="field"><label>Zähler-Entität (freie Zuordnung)</label><select id="sel-zone-counter">${counterChoices.map((c) => `<option value="${escHtml(c.id)}" ${c.id === az.counterEntityId ? "selected" : ""}>${escHtml(c.label)}</option>`).join("")}</select></div>
-                  <div class="field"><label>Farbe</label><div class="swatches">${ZONE_PALETTE.map((col) => `<button class="swatch ${az.color === col ? "active" : ""}" data-color="${col}" style="background:${col};"></button>`).join("")}</div></div>
-                  <div class="grid-2">
-                    <div class="field"><label>X1 (mm)</label><input id="inp-zone-x1" type="number" step="50" min="${s.bounds.xMin}" max="${s.bounds.xMax}" value="${az.x1}" /></div>
-                    <div class="field"><label>X2 (mm)</label><input id="inp-zone-x2" type="number" step="50" min="${s.bounds.xMin}" max="${s.bounds.xMax}" value="${az.x2}" /></div>
-                    <div class="field"><label>Y1 (mm)</label><input id="inp-zone-y1" type="number" step="50" min="${s.bounds.yMin}" max="${s.bounds.yMax}" value="${az.y1}" /></div>
-                    <div class="field"><label>Y2 (mm)</label><input id="inp-zone-y2" type="number" step="50" min="${s.bounds.yMin}" max="${s.bounds.yMax}" value="${az.y2}" /></div>
-                  </div>
-                  <div class="rf">
-                    <button id="btn-reset-zone">Standard-Box</button>
-                    <button id="btn-clear-zone" class="warn">Zone deaktivieren</button>
-                  </div>
-                </div>
-
-                <div class="box">
-                  <h3>Hardware</h3>
-                  ${s.zoneTypeEntityId && this._hass?.states?.[s.zoneTypeEntityId] ? (() => {
-                    const zt = this._hass.states[s.zoneTypeEntityId];
-                    const opts = Array.isArray(zt.attributes?.options) ? zt.attributes.options : [];
-                    const lblMap = { Disabled: "Disabled (Deaktiviert)", Detection: "Detection (Erkennung in Zonen)", Filter: "Filter (Deadzone / Ausschluss)" };
-                    return `<div class="field"><label>Zonen-Modus / Deadzone</label><select id="sel-zone-type">${opts.map((o) => `<option value="${escHtml(o)}" ${o === zt.state ? "selected" : ""}>${escHtml(lblMap[o] || o)}</option>`).join("")}</select></div>`;
-                  })() : ""}
-                  <div class="rf">
-                    ${s.timeoutEntityId ? `<label class="fl" style="color:#94a3b8;">Timeout <input id="inp-timeout" type="number" min="0" max="3600" style="width:68px;" value="${timeoutState && timeoutState !== "unavailable" ? timeoutState : ""}" placeholder="off" /><button id="btn-timeout">Set</button></label>` : ""}
-                    ${s.bluetoothEntityId ? `<button id="btn-bt">BT: ${btState || "off"}</button>` : ""}
-                    ${s.restartEntityId ? `<button id="btn-restart" class="warn">LD2450 Neustart</button>` : ""}
-                  </div>
-                </div>
-              ` : selSimple && selSimplePref ? (() => {
-                const rMeta = this._getSimpleRangeMeta(selSimple.entityId);
-                const ctrls = selSimple.controls || [];
-                return `
-                <div class="box">
-                  <h3>Melder bearbeiten (${selSimple.kind === "motion" ? "Bewegung" : "Präsenz"})</h3>
-                  <div class="rf mb8">
-                    ${viewCfg.mode === "map" ? `<button id="btn-place-sel" class="${this._placeMode ? "active" : ""}">${this._placeMode ? "Abbrechen" : "📍 Platzieren"}</button>` : ""}
-                    <button id="btn-ignore-sel" class="warn" title="Sensor aus Liste und Karte ausblenden">Ignorieren</button>
-                    <button id="btn-back-view" class="mla">Zurück zur Übersicht</button>
-                  </div>
-                  <div class="field"><label>Name auf der Karte</label><input id="inp-simple-label" type="text" value="${escHtml(selSimplePref.label)}" placeholder="Leer = ohne Text auf Karte" /></div>
-                  <div class="field">
-                    <label>Darstellung auf Karte</label>
-                    <div style="display:flex;gap:6px;">
-                      <button data-sshape="beam" class="${selSimplePref.shape !== "circle" ? "active" : ""}" style="flex:1;">Beam</button>
-                      <button data-sshape="circle" class="${selSimplePref.shape === "circle" ? "active" : ""}" style="flex:1;">Kreis</button>
-                    </div>
-                  </div>
-                  ${selSimplePref.shape !== "circle" ? `
-                    <div class="field">
-                      <label>Beamrichtung: <span id="val-simple-angle">${roundInt(selSimplePref.angleDeg)}°</span></label>
-                      <input id="inp-simple-angle" type="range" min="0" max="359" step="1" value="${roundInt(selSimplePref.angleDeg)}" />
-                    </div>
-                    <div class="rf mb8">
-                      <button data-srot="-90">-90°</button><button data-srot="-15">-15°</button><button data-srot="15">+15°</button><button data-srot="90">+90°</button>
-                    </div>
-                    <div class="field">
-                      <label>Öffnungswinkel (Beam): ${roundInt(selSimplePref.fovDeg)}°</label>
-                      <input id="inp-simple-fov" type="range" min="30" max="350" step="10" value="${roundInt(selSimplePref.fovDeg)}" />
-                    </div>
-                  ` : ""}
-                  <div class="field">
-                    <label>${selSimplePref.shape === "circle" ? "Radius (Kreis)" : "Reichweite (Beam)"}: ${roundInt(selSimplePref.rangeMm)} mm ${rMeta ? `<span style="color:#38bdf8;">(↔ Hardware)</span>` : ""}</label>
-                    <input id="inp-simple-range" type="range" min="${rMeta ? rMeta.minMm : 0}" max="${rMeta ? rMeta.maxMm : 6000}" step="${rMeta ? rMeta.stepMm : 100}" value="${roundInt(selSimplePref.rangeMm)}" />
-                  </div>
-                  <div class="rf" style="margin-bottom:6px;">
-                    <label class="fl"><input id="chk-simple-sel-vis" type="checkbox" ${selSimplePref.visible ? "checked" : ""} /> Auf Karte anzeigen</label>
-                  </div>
-                  <div class="m-id"><code>${escHtml(selSimple.entityId)}</code> · <strong>${escHtml(selSimple.state)}</strong></div>
-                </div>
-                ${ctrls.length ? `
-                  <div class="box">
-                    <h3>Geräte-Einstellungen (${ctrls.length})</h3>
-                    <div style="display:flex;flex-direction:column;gap:7px;">
-                      ${ctrls.map((c) => {
-                        const cur = this._hass?.states?.[c.entityId]?.state ?? c.state;
-                        if (c.domain === "switch") {
-                          const isOn = cur === "on";
-                          return `<div class="rf" style="justify-content:space-between;"><span class="m7 el">${escHtml(c.label)}</span><button data-dev-switch="${escHtml(c.entityId)}" class="${isOn ? "active" : ""} sh0">${isOn ? "AN" : (cur === "off" ? "AUS" : "Umschalten")}</button></div>`;
-                        }
-                        if (c.domain === "select") {
-                          return `<div class="field" style="margin-bottom:2px;"><label>${escHtml(c.label)}</label><select data-dev-select="${escHtml(c.entityId)}">${c.options.map((o) => `<option value="${escHtml(o)}" ${o === cur ? "selected" : ""}>${escHtml(o)}</option>`).join("")}</select></div>`;
-                        }
-                        if (c.domain === "number") {
-                          const numVal = Number.isFinite(parseFloat(cur)) ? parseFloat(cur) : "";
-                          return `<div class="field" style="margin-bottom:2px;"><label>${escHtml(c.label)}${c.unit ? ` (${escHtml(c.unit)})` : ""}</label><div class="rf"><input type="number" data-dev-num="${escHtml(c.entityId)}" ${c.min !== null ? `min="${c.min}"` : ""} ${c.max !== null ? `max="${c.max}"` : ""} ${c.step !== null ? `step="${c.step}"` : ""} value="${numVal}" placeholder="${cur === "unknown" ? "unbekannt" : ""}" style="flex:1;min-width:64px;" /><button data-dev-num-set="${escHtml(c.entityId)}" class="sh0">Set</button></div></div>`;
-                        }
-                        return `<button data-dev-btn="${escHtml(c.entityId)}">${escHtml(c.label)}</button>`;
-                      }).join("")}
-                    </div>
-                  </div>
-                ` : ""}`;
-              })() : `
-                <div class="box">
-                  <div class="rf mb8" style="justify-content:space-between;">
-                    <h3 style="margin:0;">Live-Übersicht (Ansichtsmodus)</h3>
-                    <div class="rf">
-                      <button id="btn-toggle-rooms" class="${this._showRoomMgr ? "active" : ""} sh0">🏠 Räume</button>
-                      <button id="btn-toggle-transfer" class="${this._showTransfer ? "active" : ""} sh0">⇄ Export / Import</button>
-                    </div>
-                  </div>
-                  ${this._showRoomMgr ? (() => {
-                    const areas = this._getSuggestedAreas();
-                    const effRooms = viewCfg.rooms || [];
-                    const vacHiddenCount = (this._globalPrefs.hiddenRooms || []).length;
-                    const useVac = this._useVacuumRooms();
-                    return `
-                      <div id="room-mgr-panel" class="tr-box">
-                        ${curMap?.rooms?.length ? `
-                          <div class="rf mb8" style="justify-content:space-between;">
-                            <span class="m7">Saugroboter-Räume (${curMap.rooms.length}):</span>
-                            <div class="rf">
-                              <button id="btn-vac-rooms-on" class="${useVac ? "active" : ""}">Übernehmen</button>
-                              <button id="btn-vac-rooms-off" class="${!useVac ? "active" : ""}">Ohne</button>
-                            </div>
-                          </div>
-                        ` : ""}
-                        <div class="field">
-                          <label>Eigenen Raum anlegen (HA-Bereich optional)</label>
-                          ${areas.length ? `<select id="sel-new-room-area" style="margin-bottom:4px;"><option value="">– Bereich wählen –</option>${areas.map((a) => `<option value="${escHtml(a.id)}">${a.fromSensor ? "★ " : ""}${escHtml(a.name)}</option>`).join("")}</select>` : ""}
-                          <div class="rf">
-                            <input id="inp-new-room-name" type="text" placeholder="Raumname (z. B. Büro)" style="flex:1;" />
-                            <button id="btn-add-room" class="primary sh0">+ Raum</button>
-                          </div>
-                        </div>
-                        ${effRooms.length ? `<div class="zone-tabs" style="max-height:140px;overflow-y:auto;margin:0;">${effRooms.map((r) => `
-                          <div class="simple-row" style="padding:4px 7px;">
-                            <span class="el m7" style="flex:1;">${r.source === "custom" ? "✏️ " : "🤖 "}${escHtml(r.name)}</span>
-                            ${r.source === "custom"
-                              ? `<button data-edit-room="${escHtml(r.id)}" class="${this._editingRoomId === r.id ? "active" : ""} sh0">Mappen</button><button data-del-room="${escHtml(r.id)}" class="warn sh0">✕</button>`
-                              : `<button data-hide-room="${escHtml(r.id)}" class="warn sh0" title="Ausblenden">✕</button>`}
-                          </div>`).join("")}</div>` : `<div class="m7">Keine Räume aktiv.</div>`}
-                        ${vacHiddenCount > 0 ? `<button id="btn-restore-rooms" style="margin-top:6px;">Ausgeblendete (${vacHiddenCount}) wiederherstellen</button>` : ""}
-                      </div>
-                    `;
-                  })() : ""}
-                  ${this._showTransfer ? `
-                    <div id="transfer-panel" class="tr-box">
-                      <div class="field">
-                        <label>Export (kopieren oder als Datei sichern)</label>
-                        <textarea id="txt-export" readonly rows="3" class="tr-ta" style="color:#93c5fd;">${escHtml(this._exportSettingsJson())}</textarea>
-                        <div class="rf" style="margin-top:4px;">
-                          <button id="btn-export-copy" class="primary">Kopieren</button>
-                          <button id="btn-export-file">Datei (.json)</button>
-                        </div>
-                      </div>
-                      <div class="field" style="margin-top:8px;margin-bottom:0;">
-                        <label>Import (JSON einfügen oder Datei laden)</label>
-                        <textarea id="txt-import" rows="3" class="tr-ta" placeholder="Exportiertes JSON hier einfügen...">${escHtml(this._importDraft || "")}</textarea>
-                        <div class="rf" style="margin-top:4px;">
-                          <button id="btn-import-apply" class="active">Importieren</button>
-                          <button id="btn-import-file">Datei laden</button>
-                          <input id="inp-import-file" type="file" accept=".json,application/json" style="display:none;" />
-                          <button id="btn-transfer-close" class="mla">Schließen</button>
-                        </div>
-                      </div>
-                    </div>
-                  ` : ""}
-                  <div class="rf mb8">
-                    <button data-ofilter="all" class="${this._overviewFilter === "all" ? "active" : ""}">Alle (${totalCount})</button>
-                    <button data-ofilter="on" class="${this._overviewFilter === "on" ? "active" : ""}">Aktiv (${totalActiveCount})</button>
-                    <button data-ofilter="map" class="${this._overviewFilter === "map" ? "active" : ""}">Auf Karte</button>
-                    ${(this._globalPrefs.ignoredEntities?.length || 0) > 0 ? `<button id="btn-restore-ignored" class="mla">Ignorierte (${this._globalPrefs.ignoredEntities.length})</button>` : ""}
-                  </div>
-                  <div class="simple-list">
-                    ${this._sensorOrder.filter((p) => {
-                      const on = this._hass?.states[`binary_sensor.${p}_presence`]?.state === "on";
-                      if (this._overviewFilter === "on") return on;
-                      if (this._overviewFilter === "map") return this._sensorStates[p]?.visible !== false;
-                      return true;
-                    }).map((p) => {
-                      const on = this._hass?.states[`binary_sensor.${p}_presence`]?.state === "on";
-                      const offl = !this._isSensorOnline(p);
-                      const ldDraft = this._sensorStates[p];
-                      const ldMapLbl = ldDraft && typeof ldDraft.mapLabel === "string" ? ldDraft.mapLabel : this._sensors[p].label;
-                      const ldVis = ldDraft?.visible !== false;
-                      return `<div class="simple-row">
-                        <div class="sr-l">
-                          <span class="dot" style="background:${on ? "#38bdf8" : (offl ? "#fbbf24" : "#64748b")};"></span>
-                          <div class="mw0">
-                            <div class="el sr-t">${escHtml(this._sensors[p].label)} (Zonen)</div>
-                            <div class="m-sub">${on ? "Präsenz erkannt" : (offl ? "Offline" : "Frei")}${ldMapLbl !== this._sensors[p].label ? ` · Karte: ${escHtml(ldMapLbl || "ohne Text")}` : ""}</div>
-                            <div class="el sr-e">binary_sensor.${escHtml(p)}_presence</div>
-                          </div>
-                        </div>
-                        <label class="vis-lbl"><input type="checkbox" class="chk-ld-vis" data-ld-vis="${escHtml(p)}" ${ldVis ? "checked" : ""} /> Karte</label>
-                        <button data-pick="ld2450:${escHtml(p)}" class="sh0">Bearbeiten</button>
-                      </div>`;
-                    }).join("")}
-                    ${visibleSimpleList.map((eid) => {
-                      const info = this._simpleSensors[eid];
-                      const pref = this._simplePrefs[eid];
-                      const isOn = info.state === "on";
-                      const isOff = info.state === "off";
-                      const dotCol = isOn ? (info.kind === "motion" ? "#f59e0b" : "#22c55e") : (isOff ? "#64748b" : "#ef4444");
-                      return `<div class="simple-row">
-                        <div class="sr-l">
-                          <span class="dot" style="background:${dotCol};"></span>
-                          <div class="mw0">
-                            <div class="el sr-t">${escHtml(info.defaultLabel)}</div>
-                            <div class="m-sub">${info.kind === "motion" ? "Bewegung" : "Präsenz"} · ${isOn ? "Aktiv" : (isOff ? "Frei" : "Offline")}${pref.label !== info.defaultLabel ? ` · Karte: ${escHtml(pref.label || "ohne Text")}` : ""}</div>
-                            <div class="el sr-e">${escHtml(info.entityId)}</div>
-                          </div>
-                        </div>
-                        <label class="vis-lbl"><input type="checkbox" class="chk-simple-vis" data-vis-id="${escHtml(eid)}" ${pref.visible ? "checked" : ""} /> Karte</label>
-                        <button data-pick="simple:${escHtml(eid)}" class="sh0">Bearbeiten</button>
-                      </div>`;
-                    }).join("")}
-                  </div>
-                </div>
-              `}
+              ${s ? this._renderLdSidebar(s, draft, az, viewCfg, targets, counterChoices, timeoutState, btState)
+                : (selSimple && selSimplePref ? this._renderSimpleSidebar(selSimple, selSimplePref, viewCfg)
+                  : this._renderOverviewSidebar(viewCfg, curMap, visibleSimpleList, totalCount, totalActiveCount))}
             </div>`}
           </div>
         </ha-card>`;
@@ -2830,6 +2630,268 @@ class PresenceZoneStudioCard extends HTMLElement {
     }
   }
 
+  _renderLdSidebar(s, draft, az, viewCfg, targets, counterChoices, timeoutState, btState) {
+    const zt = s.zoneTypeEntityId ? this._hass?.states?.[s.zoneTypeEntityId] : null;
+    const ztOpts = zt && Array.isArray(zt.attributes?.options) ? zt.attributes.options : [];
+    const lblMap = { Disabled: "Disabled (Deaktiviert)", Detection: "Detection (Erkennung in Zonen)", Filter: "Filter (Deadzone / Ausschluss)" };
+    return `
+      <div class="box">
+        <h3>${escHtml(s.label)} bearbeiten</h3>
+        <div class="rf mb8">
+          ${viewCfg.mode === "map" ? `<button id="btn-place-sel" class="${this._placeMode ? "active" : ""}">${this._placeMode ? "Abbrechen" : "📍 Platzieren"}</button>` : ""}
+          <button id="btn-demo" class="${this._demoMode ? "active" : ""}">${this._demoMode ? "Demo: AN" : "Demo: AUS"}</button>
+          <button id="btn-reload">Laden</button>
+          <button id="btn-upload" class="primary">Speichern</button>
+          <button id="btn-ignore-sel" class="warn" title="Sensor aus Liste und Karte ausblenden">Ignorieren</button>
+          <button id="btn-back-view" class="mla">Zurück</button>
+        </div>
+        <div class="field"><label>Name auf der Karte</label><input id="inp-ld-label" type="text" value="${escHtml(typeof draft.mapLabel === "string" ? draft.mapLabel : s.label)}" placeholder="Leer = ohne Text auf Karte" /></div>
+        ${viewCfg.mode === "map" ? `
+          <div class="field">
+            <label>Beamrichtung: <span id="val-angle">${roundInt(draft.mount.angleDeg)}°</span></label>
+            <input id="inp-angle" type="range" min="0" max="359" step="1" value="${roundInt(draft.mount.angleDeg)}" />
+          </div>
+          <div class="rf">
+            <button data-rot="-90">-90°</button><button data-rot="-15">-15°</button><button data-rot="15">+15°</button><button data-rot="90">+90°</button>
+            <label class="fl mla"><input id="chk-mirror" type="checkbox" ${draft.mount.mirrorX ? "checked" : ""} /> X spiegeln</label>
+          </div>
+        ` : ""}
+        <div class="rf" style="margin-top:6px;">
+          <label class="fl"><input id="chk-ld-sel-vis" type="checkbox" ${draft.visible !== false ? "checked" : ""} /> Auf Karte anzeigen</label>
+        </div>
+        <div class="m-id" style="margin-top:6px;">Entität: <code>binary_sensor.${escHtml(s.prefix)}_presence</code></div>
+      </div>
+
+      <div class="box">
+        <h3>Zonen (${s.zoneIndices.length})</h3>
+        <div class="zone-tabs">
+          ${s.zoneIndices.map((idx) => {
+            const z = draft.zones[idx];
+            const hitCount = targets.filter((t) => this._pointInZone(t.lx, t.ly, z)).length;
+            const cState = z.counterEntityId ? this._hass?.states?.[z.counterEntityId]?.state : null;
+            const empty = isZoneEmpty(z);
+            return `<button class="zone-tab ${idx === this._selectedZoneIdx ? "selected" : ""}" data-select-zone="${idx}">
+              <span class="sr-l"><span class="dot" style="background:${escHtml(z.color)};"></span><span class="el" style="font-weight:600;">${idx}. ${escHtml(z.name)}</span></span>
+              <span class="m7 nw">${empty ? "inaktiv" : `${z.x2 - z.x1}×${z.y2 - z.y1} mm`}${this._demoMode ? ` · ${hitCount}` : (cState && cState !== "unavailable" ? ` · ${cState}` : "")}</span>
+            </button>`;
+          }).join("")}
+        </div>
+        <div class="field"><label>Zonenname</label><input id="inp-zone-name" type="text" value="${escHtml(az.name)}" /></div>
+        <div class="field"><label>Zähler-Entität (freie Zuordnung)</label><select id="sel-zone-counter">${counterChoices.map((c) => `<option value="${escHtml(c.id)}" ${c.id === az.counterEntityId ? "selected" : ""}>${escHtml(c.label)}</option>`).join("")}</select></div>
+        <div class="field"><label>Farbe</label><div class="swatches">${ZONE_PALETTE.map((col) => `<button class="swatch ${az.color === col ? "active" : ""}" data-color="${col}" style="background:${col};"></button>`).join("")}</div></div>
+        <div class="grid-2">
+          <div class="field"><label>X1 (mm)</label><input id="inp-zone-x1" type="number" step="50" min="${s.bounds.xMin}" max="${s.bounds.xMax}" value="${az.x1}" /></div>
+          <div class="field"><label>X2 (mm)</label><input id="inp-zone-x2" type="number" step="50" min="${s.bounds.xMin}" max="${s.bounds.xMax}" value="${az.x2}" /></div>
+          <div class="field"><label>Y1 (mm)</label><input id="inp-zone-y1" type="number" step="50" min="${s.bounds.yMin}" max="${s.bounds.yMax}" value="${az.y1}" /></div>
+          <div class="field"><label>Y2 (mm)</label><input id="inp-zone-y2" type="number" step="50" min="${s.bounds.yMin}" max="${s.bounds.yMax}" value="${az.y2}" /></div>
+        </div>
+        <div class="rf">
+          <button id="btn-reset-zone">Standard-Box</button>
+          <button id="btn-clear-zone" class="warn">Zone deaktivieren</button>
+        </div>
+      </div>
+
+      <div class="box">
+        <h3>Hardware</h3>
+        ${zt ? `<div class="field"><label>Zonen-Modus / Deadzone</label><select id="sel-zone-type">${ztOpts.map((o) => `<option value="${escHtml(o)}" ${o === zt.state ? "selected" : ""}>${escHtml(lblMap[o] || o)}</option>`).join("")}</select></div>` : ""}
+        <div class="rf">
+          ${s.timeoutEntityId ? `<label class="fl" style="color:#94a3b8;">Timeout <input id="inp-timeout" type="number" min="0" max="3600" style="width:68px;" value="${timeoutState && timeoutState !== "unavailable" ? timeoutState : ""}" placeholder="off" /><button id="btn-timeout">Set</button></label>` : ""}
+          ${s.bluetoothEntityId ? `<button id="btn-bt">BT: ${btState || "off"}</button>` : ""}
+          ${s.restartEntityId ? `<button id="btn-restart" class="warn">LD2450 Neustart</button>` : ""}
+        </div>
+      </div>`;
+  }
+
+  _renderSimpleSidebar(selSimple, selSimplePref, viewCfg) {
+    const rMeta = this._getSimpleRangeMeta(selSimple.entityId);
+    const ctrls = selSimple.controls || [];
+    return `
+      <div class="box">
+        <h3>Melder bearbeiten (${selSimple.kind === "motion" ? "Bewegung" : "Präsenz"})</h3>
+        <div class="rf mb8">
+          ${viewCfg.mode === "map" ? `<button id="btn-place-sel" class="${this._placeMode ? "active" : ""}">${this._placeMode ? "Abbrechen" : "📍 Platzieren"}</button>` : ""}
+          <button id="btn-ignore-sel" class="warn" title="Sensor aus Liste und Karte ausblenden">Ignorieren</button>
+          <button id="btn-back-view" class="mla">Zurück zur Übersicht</button>
+        </div>
+        <div class="field"><label>Name auf der Karte</label><input id="inp-simple-label" type="text" value="${escHtml(selSimplePref.label)}" placeholder="Leer = ohne Text auf Karte" /></div>
+        <div class="field">
+          <label>Darstellung auf Karte</label>
+          <div style="display:flex;gap:6px;">
+            <button data-sshape="beam" class="${selSimplePref.shape !== "circle" ? "active" : ""}" style="flex:1;">Beam</button>
+            <button data-sshape="circle" class="${selSimplePref.shape === "circle" ? "active" : ""}" style="flex:1;">Kreis</button>
+          </div>
+        </div>
+        ${selSimplePref.shape !== "circle" ? `
+          <div class="field">
+            <label>Beamrichtung: <span id="val-simple-angle">${roundInt(selSimplePref.angleDeg)}°</span></label>
+            <input id="inp-simple-angle" type="range" min="0" max="359" step="1" value="${roundInt(selSimplePref.angleDeg)}" />
+          </div>
+          <div class="rf mb8">
+            <button data-srot="-90">-90°</button><button data-srot="-15">-15°</button><button data-srot="15">+15°</button><button data-srot="90">+90°</button>
+          </div>
+          <div class="field">
+            <label>Öffnungswinkel (Beam): ${roundInt(selSimplePref.fovDeg)}°</label>
+            <input id="inp-simple-fov" type="range" min="30" max="350" step="10" value="${roundInt(selSimplePref.fovDeg)}" />
+          </div>
+        ` : ""}
+        <div class="field">
+          <label>${selSimplePref.shape === "circle" ? "Radius (Kreis)" : "Reichweite (Beam)"}: ${roundInt(selSimplePref.rangeMm)} mm ${rMeta ? `<span style="color:#38bdf8;">(↔ Hardware)</span>` : ""}</label>
+          <input id="inp-simple-range" type="range" min="${rMeta ? rMeta.minMm : 0}" max="${rMeta ? rMeta.maxMm : 6000}" step="${rMeta ? rMeta.stepMm : 100}" value="${roundInt(selSimplePref.rangeMm)}" />
+        </div>
+        <div class="rf" style="margin-bottom:6px;">
+          <label class="fl"><input id="chk-simple-sel-vis" type="checkbox" ${selSimplePref.visible ? "checked" : ""} /> Auf Karte anzeigen</label>
+        </div>
+        <div class="m-id"><code>${escHtml(selSimple.entityId)}</code> · <strong>${escHtml(selSimple.state)}</strong></div>
+      </div>
+      ${ctrls.length ? `
+        <div class="box">
+          <h3>Geräte-Einstellungen (${ctrls.length})</h3>
+          <div style="display:flex;flex-direction:column;gap:7px;">
+            ${ctrls.map((c) => {
+              const cur = this._hass?.states?.[c.entityId]?.state ?? c.state;
+              if (c.domain === "switch") {
+                const isOn = cur === "on";
+                return `<div class="rf" style="justify-content:space-between;"><span class="m7 el">${escHtml(c.label)}</span><button data-dev-switch="${escHtml(c.entityId)}" class="${isOn ? "active" : ""} sh0">${isOn ? "AN" : (cur === "off" ? "AUS" : "Umschalten")}</button></div>`;
+              }
+              if (c.domain === "select") {
+                return `<div class="field" style="margin-bottom:2px;"><label>${escHtml(c.label)}</label><select data-dev-select="${escHtml(c.entityId)}">${c.options.map((o) => `<option value="${escHtml(o)}" ${o === cur ? "selected" : ""}>${escHtml(o)}</option>`).join("")}</select></div>`;
+              }
+              if (c.domain === "number") {
+                const numVal = Number.isFinite(parseFloat(cur)) ? parseFloat(cur) : "";
+                return `<div class="field" style="margin-bottom:2px;"><label>${escHtml(c.label)}${c.unit ? ` (${escHtml(c.unit)})` : ""}</label><div class="rf"><input type="number" data-dev-num="${escHtml(c.entityId)}" ${c.min !== null ? `min="${c.min}"` : ""} ${c.max !== null ? `max="${c.max}"` : ""} ${c.step !== null ? `step="${c.step}"` : ""} value="${numVal}" placeholder="${cur === "unknown" ? "unbekannt" : ""}" style="flex:1;min-width:64px;" /><button data-dev-num-set="${escHtml(c.entityId)}" class="sh0">Set</button></div></div>`;
+              }
+              return `<button data-dev-btn="${escHtml(c.entityId)}">${escHtml(c.label)}</button>`;
+            }).join("")}
+          </div>
+        </div>
+      ` : ""}`;
+  }
+
+  _renderRoomMgr(viewCfg, curMap) {
+    const areas = this._getSuggestedAreas();
+    const effRooms = viewCfg.rooms || [];
+    const vacHiddenCount = (this._globalPrefs.hiddenRooms || []).length;
+    const useVac = this._useVacuumRooms();
+    return `
+      <div id="room-mgr-panel" class="tr-box">
+        ${curMap?.rooms?.length ? `
+          <div class="rf mb8" style="justify-content:space-between;">
+            <span class="m7">Saugroboter-Räume (${curMap.rooms.length}):</span>
+            <div class="rf">
+              <button id="btn-vac-rooms-on" class="${useVac ? "active" : ""}">Übernehmen</button>
+              <button id="btn-vac-rooms-off" class="${!useVac ? "active" : ""}">Ohne</button>
+            </div>
+          </div>
+        ` : ""}
+        <div class="field">
+          <label>Eigenen Raum anlegen (HA-Bereich optional)</label>
+          ${areas.length ? `<select id="sel-new-room-area" style="margin-bottom:4px;"><option value="">– Bereich wählen –</option>${areas.map((a) => `<option value="${escHtml(a.id)}">${a.fromSensor ? "★ " : ""}${escHtml(a.name)}</option>`).join("")}</select>` : ""}
+          <div class="rf">
+            <input id="inp-new-room-name" type="text" placeholder="Raumname (z. B. Büro)" style="flex:1;" />
+            <button id="btn-add-room" class="primary sh0">+ Raum</button>
+          </div>
+        </div>
+        ${effRooms.length ? `<div class="zone-tabs" style="max-height:140px;overflow-y:auto;margin:0;">${effRooms.map((r) => `
+          <div class="simple-row" style="padding:4px 7px;">
+            <span class="el m7" style="flex:1;">${r.source === "custom" ? "✏️ " : "🤖 "}${escHtml(r.name)}</span>
+            ${r.source === "custom"
+              ? `<button data-edit-room="${escHtml(r.id)}" class="${this._editingRoomId === r.id ? "active" : ""} sh0">Mappen</button><button data-del-room="${escHtml(r.id)}" class="warn sh0">✕</button>`
+              : `<button data-hide-room="${escHtml(r.id)}" class="warn sh0" title="Ausblenden">✕</button>`}
+          </div>`).join("")}</div>` : `<div class="m7">Keine Räume aktiv.</div>`}
+        ${vacHiddenCount > 0 ? `<button id="btn-restore-rooms" style="margin-top:6px;">Ausgeblendete (${vacHiddenCount}) wiederherstellen</button>` : ""}
+      </div>`;
+  }
+
+  _renderTransferPanel() {
+    return `
+      <div id="transfer-panel" class="tr-box">
+        <div class="field">
+          <label>Export (kopieren oder als Datei sichern)</label>
+          <textarea id="txt-export" readonly rows="3" class="tr-ta" style="color:#93c5fd;">${escHtml(this._exportSettingsJson())}</textarea>
+          <div class="rf" style="margin-top:4px;">
+            <button id="btn-export-copy" class="primary">Kopieren</button>
+            <button id="btn-export-file">Datei (.json)</button>
+          </div>
+        </div>
+        <div class="field" style="margin-top:8px;margin-bottom:0;">
+          <label>Import (JSON einfügen oder Datei laden)</label>
+          <textarea id="txt-import" rows="3" class="tr-ta" placeholder="Exportiertes JSON hier einfügen...">${escHtml(this._importDraft || "")}</textarea>
+          <div class="rf" style="margin-top:4px;">
+            <button id="btn-import-apply" class="active">Importieren</button>
+            <button id="btn-import-file">Datei laden</button>
+            <input id="inp-import-file" type="file" accept=".json,application/json" style="display:none;" />
+            <button id="btn-transfer-close" class="mla">Schließen</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  _renderOverviewSidebar(viewCfg, curMap, visibleSimpleList, totalCount, totalActiveCount) {
+    return `
+      <div class="box">
+        <div class="rf mb8" style="justify-content:space-between;">
+          <h3 style="margin:0;">Live-Übersicht (Ansichtsmodus)</h3>
+          <div class="rf">
+            <button id="btn-toggle-rooms" class="${this._showRoomMgr ? "active" : ""} sh0">🏠 Räume</button>
+            <button id="btn-toggle-transfer" class="${this._showTransfer ? "active" : ""} sh0">⇄ Export / Import</button>
+          </div>
+        </div>
+        ${this._showRoomMgr ? this._renderRoomMgr(viewCfg, curMap) : ""}
+        ${this._showTransfer ? this._renderTransferPanel() : ""}
+        <div class="rf mb8">
+          <button data-ofilter="all" class="${this._overviewFilter === "all" ? "active" : ""}">Alle (${totalCount})</button>
+          <button data-ofilter="on" class="${this._overviewFilter === "on" ? "active" : ""}">Aktiv (${totalActiveCount})</button>
+          <button data-ofilter="map" class="${this._overviewFilter === "map" ? "active" : ""}">Auf Karte</button>
+          ${(this._globalPrefs.ignoredEntities?.length || 0) > 0 ? `<button id="btn-restore-ignored" class="mla">Ignorierte (${this._globalPrefs.ignoredEntities.length})</button>` : ""}
+        </div>
+        <div class="simple-list">
+          ${this._sensorOrder.filter((p) => {
+            const on = this._hass?.states[`binary_sensor.${p}_presence`]?.state === "on";
+            if (this._overviewFilter === "on") return on;
+            if (this._overviewFilter === "map") return this._sensorStates[p]?.visible !== false;
+            return true;
+          }).map((p) => {
+            const on = this._hass?.states[`binary_sensor.${p}_presence`]?.state === "on";
+            const offl = !this._isSensorOnline(p);
+            const ldDraft = this._sensorStates[p];
+            const ldMapLbl = ldDraft && typeof ldDraft.mapLabel === "string" ? ldDraft.mapLabel : this._sensors[p].label;
+            const ldVis = ldDraft?.visible !== false;
+            return `<div class="simple-row">
+              <div class="sr-l">
+                <span class="dot" style="background:${on ? "#38bdf8" : (offl ? "#fbbf24" : "#64748b")};"></span>
+                <div class="mw0">
+                  <div class="el sr-t">${escHtml(this._sensors[p].label)} (Zonen)</div>
+                  <div class="m-sub">${on ? "Präsenz erkannt" : (offl ? "Offline" : "Frei")}${ldMapLbl !== this._sensors[p].label ? ` · Karte: ${escHtml(ldMapLbl || "ohne Text")}` : ""}</div>
+                  <div class="el sr-e">binary_sensor.${escHtml(p)}_presence</div>
+                </div>
+              </div>
+              <label class="vis-lbl"><input type="checkbox" class="chk-ld-vis" data-ld-vis="${escHtml(p)}" ${ldVis ? "checked" : ""} /> Karte</label>
+              <button data-pick="ld2450:${escHtml(p)}" class="sh0">Bearbeiten</button>
+            </div>`;
+          }).join("")}
+          ${visibleSimpleList.map((eid) => {
+            const info = this._simpleSensors[eid];
+            const pref = this._simplePrefs[eid];
+            const isOn = info.state === "on";
+            const isOff = info.state === "off";
+            const dotCol = isOn ? (info.kind === "motion" ? "#f59e0b" : "#22c55e") : (isOff ? "#64748b" : "#ef4444");
+            return `<div class="simple-row">
+              <div class="sr-l">
+                <span class="dot" style="background:${dotCol};"></span>
+                <div class="mw0">
+                  <div class="el sr-t">${escHtml(info.defaultLabel)}</div>
+                  <div class="m-sub">${info.kind === "motion" ? "Bewegung" : "Präsenz"} · ${isOn ? "Aktiv" : (isOff ? "Frei" : "Offline")}${pref.label !== info.defaultLabel ? ` · Karte: ${escHtml(pref.label || "ohne Text")}` : ""}</div>
+                  <div class="el sr-e">${escHtml(info.entityId)}</div>
+                </div>
+              </div>
+              <label class="vis-lbl"><input type="checkbox" class="chk-simple-vis" data-vis-id="${escHtml(eid)}" ${pref.visible ? "checked" : ""} /> Karte</label>
+              <button data-pick="simple:${escHtml(eid)}" class="sh0">Bearbeiten</button>
+            </div>`;
+          }).join("")}
+        </div>
+      </div>`;
+  }
+
   _wireEvents() {
     try {
       const root = this.shadowRoot;
@@ -2838,6 +2900,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       const on = (q, ev, fn, opt) => $(q)?.addEventListener(ev, fn, opt);
       const onAll = (q, ev, fn) => $$(q).forEach((el) => el.addEventListener(ev, (e) => fn(el, e)));
       const selLd = this._getSelectedLdPrefix();
+      const selSimpleId = this._getSelectedSimpleId();
       const draft = selLd ? this._sensorStates[selLd] : null;
       const s = selLd ? this._sensors[selLd] : null;
       const az = s && draft ? draft.zones[this._selectedZoneIdx] : null;
@@ -2919,7 +2982,6 @@ class PresenceZoneStudioCard extends HTMLElement {
         on("#btn-restart", "click", () => this._pressButton(s.restartEntityId));
       }
 
-      const selSimpleId = this._getSelectedSimpleId();
       if (selSimpleId && this._simplePrefs[selSimpleId]) {
         const sp = this._simplePrefs[selSimpleId];
         on("#inp-simple-label", "change", (e) => { sp.label = e.target.value.trim(); this._saveSimplePrefs(); this._render(true); });
