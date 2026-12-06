@@ -3,6 +3,7 @@ const CARD_VERSION = "1.1.0";
 const STORAGE_PREFIX = "presence_zone_studio_v1:";
 const SIMPLE_STORAGE_KEY = "presence_zone_studio_simple_v1";
 const GLOBAL_STORAGE_KEY = "presence_zone_studio_global_v1";
+const STANDALONE_MAP_ID = "__standalone_floorplan__";
 const ZONE_PALETTE = ["#38bdf8", "#34d399", "#f59e0b", "#f472b6", "#a78bfa", "#fb7185"];
 
 function clamp(v, min, max) {
@@ -109,6 +110,7 @@ const I18N = {
     cfg_language: "Language",
     cfg_map_entity: "Calibrated map (Entity)",
     cfg_background_image: "Custom floorplan image (URL)",
+    cfg_floorplan_width_m: "Floorplan width (m, optional)",
     cfg_background_bg: "Background color (Hex)",
     cfg_background_opacity: "Background opacity",
     cfg_hide_room_labels: "Hide map room labels",
@@ -250,6 +252,18 @@ const I18N = {
     st_option_set: "Option for {entityId} set.",
     st_ld_placed: "Zone sensor placed on floorplan.",
     st_simple_placed: "Sensor placed on floorplan.",
+    standalone_map_name: "Custom Floorplan",
+    cal_btn: "📏 Calibrate",
+    cal_step1: "📏 Calibration (1/2): Tap the first reference point on the floorplan.",
+    cal_step2: "📏 Calibration (2/2): Tap the second reference point.",
+    cal_step3: "📏 Measured {px} px — Enter real distance:",
+    cal_dist_ph: "e.g. 4.5",
+    cal_apply: "Apply",
+    cal_repick: "Repick",
+    cal_reset: "Reset",
+    st_cal_saved: "Scale calibrated ({pxPerM} px/m).",
+    st_cal_invalid: "Please pick two distinct points and enter a distance > 0.",
+    st_cal_reset: "Floorplan calibration reset.",
     pin_motion_glyph: "M",
   },
   de: {
@@ -257,6 +271,7 @@ const I18N = {
     cfg_language: "Sprache",
     cfg_map_entity: "Kalibrierte Karte (Entity)",
     cfg_background_image: "Eigenes Grundrissbild (URL)",
+    cfg_floorplan_width_m: "Grundrissbreite (m, optional)",
     cfg_background_bg: "Hintergrundfarbe (Hex)",
     cfg_background_opacity: "Deckkraft Hintergrund",
     cfg_hide_room_labels: "Raum-Labels der Karte ausblenden",
@@ -398,6 +413,18 @@ const I18N = {
     st_option_set: "Option für {entityId} gesetzt.",
     st_ld_placed: "Zonen-Sensor auf dem Grundriss platziert.",
     st_simple_placed: "Melder auf dem Grundriss platziert.",
+    standalone_map_name: "Eigener Grundriss",
+    cal_btn: "📏 Kalibrieren",
+    cal_step1: "📏 Kalibrierung (1/2): Ersten Referenzpunkt auf dem Grundriss antippen.",
+    cal_step2: "📏 Kalibrierung (2/2): Zweiten Referenzpunkt antippen.",
+    cal_step3: "📏 Gemessen {px} px — Reale Distanz eingeben:",
+    cal_dist_ph: "z. B. 4,5",
+    cal_apply: "Übernehmen",
+    cal_repick: "Neu setzen",
+    cal_reset: "Zurücksetzen",
+    st_cal_saved: "Maßstab kalibriert ({pxPerM} px/m).",
+    st_cal_invalid: "Bitte zwei verschiedene Punkte wählen und eine Distanz > 0 eingeben.",
+    st_cal_reset: "Grundriss-Kalibrierung zurückgesetzt.",
     pin_motion_glyph: "B",
   },
 };
@@ -524,6 +551,7 @@ class PresenceZoneStudioCard extends HTMLElement {
     this._globalPrefs = this._loadGlobalPrefs();
     this._sensorStates = {};
     this._placeMode = null;
+    this._calMode = null;
     this._demoMode = false;
     this._demoTargets = [
       { id: 1, lx: -1200, ly: 2200, moving: true },
@@ -584,6 +612,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         },
         { name: "map_entity", selector: { entity: { domain: ["image", "camera"] } } },
         { name: "background_image", selector: { text: {} } },
+        { name: "floorplan_width_m", selector: { number: { min: 1, max: 200, step: 0.5, mode: "box", unit_of_measurement: "m" } } },
         { name: "background_bg", selector: { text: {} } },
         { name: "background_opacity", selector: { number: { min: 0.2, max: 1, step: 0.02, mode: "slider" } } },
         { name: "hide_room_labels", selector: { boolean: {} } },
@@ -703,6 +732,9 @@ class PresenceZoneStudioCard extends HTMLElement {
       Object.keys(states).length,
       Object.keys(hass.entities || {}).length,
       this._config?.map_entity || "",
+      this._config?.background_image || "",
+      this._hasValidBackgroundRect() ? "1" : "0",
+      String(this._config?.floorplan_width_m || ""),
       JSON.stringify(this._config?.room_names || null),
       [...this._getExcludedSet()].sort().join(","),
       mapSig,
@@ -746,6 +778,7 @@ class PresenceZoneStudioCard extends HTMLElement {
           const cfgMap = this._config.map_entity;
           if (cfgMap && this._maps[cfgMap]) this._activeMapId = cfgMap;
           else if (savedMap && this._maps[savedMap]) this._activeMapId = savedMap;
+          else if (this._maps[STANDALONE_MAP_ID] && !this._hasValidBackgroundRect()) this._activeMapId = STANDALONE_MAP_ID;
           else this._activeMapId = this._mapOrder[0] || null;
         }
 
@@ -881,6 +914,7 @@ class PresenceZoneStudioCard extends HTMLElement {
 
   _selectByKey(key) {
     this._placeMode = null;
+    this._calMode = null;
     if (!key) {
       this._selected = null;
     } else if (key.startsWith("ld2450:")) {
@@ -898,6 +932,21 @@ class PresenceZoneStudioCard extends HTMLElement {
     this._render(true);
   }
 
+  _sanitizeFloorplanCal(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const okPt = (pt) => pt && typeof pt === "object" && !Array.isArray(pt) && Number.isFinite(pt.x) && Number.isFinite(pt.y);
+    if (!Number.isFinite(raw.scalePxPerMm) || raw.scalePxPerMm <= 0) return null;
+    if (!Number.isFinite(raw.distanceMm) || raw.distanceMm <= 0) return null;
+    if (!okPt(raw.p1) || !okPt(raw.p2)) return null;
+    return {
+      url: typeof raw.url === "string" ? raw.url : "",
+      p1: { x: raw.p1.x, y: raw.p1.y },
+      p2: { x: raw.p2.x, y: raw.p2.y },
+      distanceMm: raw.distanceMm,
+      scalePxPerMm: raw.scalePxPerMm,
+    };
+  }
+
   _loadGlobalPrefs() {
     const p = lsGetObj(GLOBAL_STORAGE_KEY);
     const sa = (a) => (Array.isArray(a) ? a.filter((v) => typeof v === "string" && v.trim()) : []);
@@ -913,6 +962,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       sidebarHidden: typeof p.sidebarHidden === "boolean" ? p.sidebarHidden : null,
       hiddenRooms: sa(p.hiddenRooms),
       customRooms: Array.isArray(p.customRooms) ? p.customRooms.filter(ok).map((r) => ({ id: r.id, name: r.name, areaId: typeof r.areaId === "string" ? r.areaId : "", minX: Math.min(r.minX, r.maxX), minY: Math.min(r.minY, r.maxY), maxX: Math.max(r.minX, r.maxX), maxY: Math.max(r.minY, r.maxY) })) : [],
+      floorplanCal: this._sanitizeFloorplanCal(p.floorplanCal),
     };
   }
 
@@ -1009,6 +1059,12 @@ class PresenceZoneStudioCard extends HTMLElement {
           this._activeMapId = g.mapEntityId;
           this._ensureMapImageLoaded(this._maps[g.mapEntityId].pictureUrl);
         }
+      }
+      if (g.floorplanCal === null) {
+        this._globalPrefs.floorplanCal = null;
+      } else if (isObj(g.floorplanCal)) {
+        const sc = this._sanitizeFloorplanCal(g.floorplanCal);
+        if (sc) this._globalPrefs.floorplanCal = sc;
       }
       this._manualVb = null;
       this._saveGlobalPrefs();
@@ -1136,6 +1192,7 @@ class PresenceZoneStudioCard extends HTMLElement {
     this._saveGlobalPrefs();
     this._selected = null;
     this._placeMode = null;
+    this._calMode = null;
     this._discoveryKey = "";
     this._renderedUiSignature = "";
     this._renderedSignature = "";
@@ -1460,6 +1517,10 @@ class PresenceZoneStudioCard extends HTMLElement {
           baseX = matched.cx;
           baseY = matched.cy;
         }
+      } else if (map) {
+        const imgInfo = this._imgCache[map.pictureUrl];
+        baseX = Math.round((imgInfo?.width || 1000) / 2);
+        baseY = Math.round((imgInfo?.height || 800) / 2);
       }
 
       const idxInRoom = roomCounts[rKey] || 0;
@@ -1538,6 +1599,19 @@ class PresenceZoneStudioCard extends HTMLElement {
       }
     }
 
+    const bgUrl = this._config?.background_image;
+    if (isSafeImageUrl(bgUrl) && (Object.keys(maps).length === 0 || !this._hasValidBackgroundRect())) {
+      const natW = this._imgCache[bgUrl]?.width || 1000;
+      maps[STANDALONE_MAP_ID] = {
+        entityId: STANDALONE_MAP_ID,
+        friendlyName: this._t("standalone_map_name"),
+        pictureUrl: bgUrl,
+        isStandalone: true,
+        cal: { scalePxPerMm: this._getStandaloneScale(bgUrl, natW) },
+        rooms: [],
+      };
+    }
+
     const order = Object.keys(maps).sort();
     return { maps, order };
   }
@@ -1603,6 +1677,15 @@ class PresenceZoneStudioCard extends HTMLElement {
     if (map && map.rooms.length) {
       const living = map.rooms.find((r) => /wohn|living/i.test(r.name)) || map.rooms[0];
       return { mapX: Math.round(living.cx), mapY: Math.round(living.cy), angleDeg: 0, mirrorX: false };
+    }
+    if (map) {
+      const imgInfo = this._imgCache[map.pictureUrl];
+      return {
+        mapX: Math.round((imgInfo?.width || 1000) / 2),
+        mapY: Math.round((imgInfo?.height || 800) / 2),
+        angleDeg: 0,
+        mirrorX: false,
+      };
     }
     return { mapX: 1000, mapY: 600, angleDeg: 0, mirrorX: false };
   }
@@ -1733,7 +1816,25 @@ class PresenceZoneStudioCard extends HTMLElement {
     return typeof window !== "undefined" && window.innerWidth <= 720 && aptW > aptH;
   }
 
+  _hasValidBackgroundRect() {
+    const r = this._config?.background_rect;
+    return Boolean(r && typeof r.x === "number" && typeof r.y === "number" && typeof r.w === "number" && typeof r.h === "number");
+  }
+
+  _getStandaloneScale(url, natW) {
+    const fc = this._globalPrefs?.floorplanCal;
+    if (fc && Number.isFinite(fc.scalePxPerMm) && fc.scalePxPerMm > 0 && (!fc.url || fc.url === url)) {
+      return fc.scalePxPerMm;
+    }
+    const wMeters = Number(this._config?.floorplan_width_m);
+    if (Number.isFinite(wMeters) && wMeters > 0 && natW > 0) {
+      return natW / (wMeters * 1000);
+    }
+    return (natW || 1000) / 10000;
+  }
+
   _getCustomBgConfig() {
+    if (this._activeMapId === STANDALONE_MAP_ID) return null;
     const url = this._config?.background_image;
     const r = this._config?.background_rect;
     if (!isSafeImageUrl(url) || !r || typeof r.x !== "number" || typeof r.y !== "number" || typeof r.w !== "number" || typeof r.h !== "number") return null;
@@ -1860,15 +1961,17 @@ class PresenceZoneStudioCard extends HTMLElement {
       };
     }
 
+    const isStandalone = Boolean(map.isStandalone);
     const customBg = this._getCustomBgConfig();
     const imgInfo = this._imgCache[customBg ? customBg.url : map.pictureUrl];
     const natW = imgInfo ? imgInfo.width : 1000;
     const natH = imgInfo ? imgInfo.height : 800;
+    const scalePxPerMm = isStandalone ? this._getStandaloneScale(map.pictureUrl, natW) : map.cal.scalePxPerMm;
     const getRoomMinY = (r) => (customBg ? Math.max(r.minY, customBg.y) : r.minY);
     const calRooms = map.rooms.length > 0 ? map.rooms : effRooms;
 
     let aptMinX = 0, aptMinY = 0, aptMaxX = natW, aptMaxY = natH;
-    if (calRooms.length > 0) {
+    if (!isStandalone && calRooms.length > 0) {
       aptMinX = Math.min(...calRooms.map((r) => r.minX));
       aptMinY = Math.min(...calRooms.map(getRoomMinY));
       aptMaxX = Math.max(...calRooms.map((r) => r.maxX));
@@ -1877,10 +1980,11 @@ class PresenceZoneStudioCard extends HTMLElement {
     const aptW = aptMaxX - aptMinX;
     const aptH = aptMaxY - aptMinY;
 
-    let rawX = aptMinX - 75;
-    let rawY = aptMinY - 75;
-    let rawW = aptW + 150;
-    let rawH = aptH + 150;
+    const pad = isStandalone ? Math.round(Math.min(natW, natH) * 0.03) : 75;
+    let rawX = aptMinX - pad;
+    let rawY = aptMinY - pad;
+    let rawW = aptW + pad * 2;
+    let rawH = aptH + pad * 2;
 
     if (this._globalPrefs.zoomRoomId && this._globalPrefs.zoomRoomId !== "all") {
       const room = effRooms.find((r) => r.id === this._globalPrefs.zoomRoomId);
@@ -1906,6 +2010,7 @@ class PresenceZoneStudioCard extends HTMLElement {
 
     return {
       mode: "map",
+      isStandalone,
       map,
       customBg,
       natW,
@@ -1916,7 +2021,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       baseVb,
       vb,
       viewBox: `${vb.x.toFixed(1)} ${vb.y.toFixed(1)} ${vb.w.toFixed(1)} ${vb.h.toFixed(1)}`,
-      scalePxPerMm: map.cal.scalePxPerMm,
+      scalePxPerMm,
       rooms: effRooms,
     };
   }
@@ -2140,6 +2245,37 @@ class PresenceZoneStudioCard extends HTMLElement {
     return this._callService("select", "select_option", { entity_id: entityId, option }, this._t("st_option_set", { entityId }));
   }
 
+  _applyFloorplanCalibration(p1, p2, distVal, unit) {
+    const rawNum = parseFloat(String(distVal ?? "").trim().replace(",", "."));
+    const distanceMm = unit === "cm" ? rawNum * 10 : rawNum * 1000;
+    const pxDist = (p1 && p2) ? Math.hypot(p2.x - p1.x, p2.y - p1.y) : 0;
+    if (!p1 || !p2 || pxDist < 2 || !Number.isFinite(distanceMm) || distanceMm <= 0) {
+      this._setStatus(this._t("st_cal_invalid"), true);
+      return false;
+    }
+    const scalePxPerMm = pxDist / distanceMm;
+    this._globalPrefs.floorplanCal = {
+      url: this._config?.background_image || "",
+      p1: { x: p1.x, y: p1.y },
+      p2: { x: p2.x, y: p2.y },
+      distanceMm: Math.round(distanceMm),
+      scalePxPerMm,
+    };
+    this._saveGlobalPrefs();
+    this._calMode = null;
+    this._setStatus(this._t("st_cal_saved", { pxPerM: Math.round(scalePxPerMm * 1000) }));
+    this._render(true);
+    return true;
+  }
+
+  _resetFloorplanCalibration() {
+    this._globalPrefs.floorplanCal = null;
+    this._calMode = null;
+    this._saveGlobalPrefs();
+    this._setStatus(this._t("st_cal_reset"));
+    this._render(true);
+  }
+
   _onPointerDownSvg(e) {
     this._activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const viewCfg = this._getViewConfig();
@@ -2159,7 +2295,7 @@ class PresenceZoneStudioCard extends HTMLElement {
     }
 
     const svgPt = this._clientToWorld(e.clientX, e.clientY);
-    const targetEl = this._placeMode ? null : e.target.closest("[data-drag]");
+    const targetEl = (this._placeMode || this._calMode) ? null : e.target.closest("[data-drag]");
 
     if (targetEl) {
       e.preventDefault();
@@ -2410,6 +2546,20 @@ class PresenceZoneStudioCard extends HTMLElement {
     this._drag = null;
 
     if (d.kind === "pan") {
+      if (!d.moved && this._calMode && d.viewCfg.mode === "map" && e.type === "pointerup") {
+        const svgPt = this._clientToWorld(e.clientX, e.clientY);
+        const pt = { x: Math.round(svgPt.x * 10) / 10, y: Math.round(svgPt.y * 10) / 10 };
+        if (!this._calMode.p1) {
+          this._calMode.p1 = pt;
+        } else if (!this._calMode.p2) {
+          this._calMode.p2 = pt;
+        } else {
+          this._calMode.p1 = pt;
+          this._calMode.p2 = null;
+        }
+        this._render(true);
+        return;
+      }
       if (!d.moved && this._placeMode && d.viewCfg.mode === "map" && e.type === "pointerup") {
         const svgPt = this._clientToWorld(e.clientX, e.clientY);
         if (this._placeMode.type === "ld2450" && this._sensorStates[this._placeMode.id]) {
@@ -2418,6 +2568,7 @@ class PresenceZoneStudioCard extends HTMLElement {
           this._sensorStates[pid].mount.mapY = Math.round(svgPt.y);
           this._sensorStates[pid].visible = true;
           this._placeMode = null;
+    this._calMode = null;
           this._saveSensorLocal(pid);
           this._setStatus(this._t("st_ld_placed"));
           this._render(true);
@@ -2429,6 +2580,7 @@ class PresenceZoneStudioCard extends HTMLElement {
           this._simplePrefs[eid].mapY = Math.round(svgPt.y);
           this._simplePrefs[eid].visible = true;
           this._placeMode = null;
+    this._calMode = null;
           this._saveSimplePrefs();
           this._setStatus(this._t("st_simple_placed"));
           this._render(true);
@@ -2622,6 +2774,15 @@ class PresenceZoneStudioCard extends HTMLElement {
       const cbg = vc.customBg;
       if (cbg) {
         bgSvg += `<g opacity="${cbg.opacity}"><rect x="${vc.vb.x - 2000}" y="${vc.vb.y - 2000}" width="${vc.vb.w + 4000}" height="${vc.vb.h + 4000}" fill="${escHtml(cbg.bgColor)}" /><image x="${cbg.x}" y="${cbg.y}" width="${cbg.w}" height="${cbg.h}" href="${escHtml(cbg.url)}" preserveAspectRatio="none" /></g>`;
+      } else if (vc.isStandalone) {
+        const imgInfo = this._imgCache[vc.map.pictureUrl];
+        const picUrl = escHtml(vc.map.pictureUrl);
+        const bgCol = safeColor(this._config?.background_bg, "#0b1120");
+        const bgOp = typeof this._config?.background_opacity === "number" ? clamp(this._config.background_opacity, 0.2, 1) : this._globalPrefs.mapOpacity;
+        bgSvg += `<rect x="${vc.vb.x - 2000}" y="${vc.vb.y - 2000}" width="${vc.vb.w + 4000}" height="${vc.vb.h + 4000}" fill="${escHtml(bgCol)}" />`;
+        if (!imgInfo || !imgInfo.error) {
+          bgSvg += `<image x="0" y="0" width="${vc.natW}" height="${vc.natH}" href="${picUrl}" preserveAspectRatio="none" opacity="${bgOp}" />`;
+        }
       } else {
         const imgInfo = this._imgCache[vc.map.pictureUrl];
         const picUrl = escHtml(vc.map.pictureUrl);
@@ -2811,8 +2972,22 @@ class PresenceZoneStudioCard extends HTMLElement {
       }
     }
 
+    let calSvg = "";
+    if (isMap && this._calMode) {
+      const { p1, p2 } = this._calMode;
+      if (p1 && p2) {
+        const pxDist = Math.round(Math.hypot(p2.x - p1.x, p2.y - p1.y));
+        const mx = (p1.x + p2.x) / 2;
+        const my = (p1.y + p2.y) / 2;
+        calSvg += `<line id="cal-line" x1="${f(p1.x)}" y1="${f(p1.y)}" x2="${f(p2.x)}" y2="${f(p2.y)}" stroke="#f59e0b" stroke-width="${su * 2}" stroke-dasharray="${su * 4} ${su * 2.5}" class="pe0" />`;
+        calSvg += `<text x="${f(mx)}" y="${f(my - fSz * 0.7)}"${txtRot(mx, my - fSz * 0.7)} fill="#fde68a" font-size="${f(fSz * 0.9)}" font-weight="700" text-anchor="middle" class="pe0" style="paint-order:stroke;stroke:#0b1120;stroke-width:${su * 2.5}px;">${pxDist} px</text>`;
+      }
+      if (p1) calSvg += `<circle id="cal-p1" cx="${f(p1.x)}" cy="${f(p1.y)}" r="${f(hR * 1.15)}" fill="#f59e0b" stroke="#ffffff" stroke-width="${su * 1.3}" class="pe0" />`;
+      if (p2) calSvg += `<circle id="cal-p2" cx="${f(p2.x)}" cy="${f(p2.y)}" r="${f(hR * 1.15)}" fill="#f59e0b" stroke="#ffffff" stroke-width="${su * 1.3}" class="pe0" />`;
+    }
+
     const wgTransform = rot90 ? ` transform="rotate(90 ${f(vc.rotCx)} ${f(vc.rotCy)})"` : "";
-    return `${defsSvg}<g id="world-group"${wgTransform}>${bgSvg}${simpleBeamsSvg}${zonesAndFovSvg}${targetsSvg}${simplePinsSvg}${ldPinsSvg}</g>`;
+    return `${defsSvg}<g id="world-group"${wgTransform}>${bgSvg}${simpleBeamsSvg}${zonesAndFovSvg}${targetsSvg}${simplePinsSvg}${ldPinsSvg}${calSvg}</g>`;
   }
 
   _toggleSidebar() {
@@ -2929,6 +3104,7 @@ class PresenceZoneStudioCard extends HTMLElement {
                   <button id="btn-zoom-in" title="${escHtml(this._t("zoom_in"))}">＋</button>
                   <button id="btn-zoom-out" title="${escHtml(this._t("zoom_out"))}">－</button>
                   <button id="btn-zoom-reset" title="${escHtml(this._t("zoom_reset"))}">100%</button>
+                  ${viewCfg.isStandalone ? `<button id="btn-calibrate" class="${this._calMode ? "active" : ""}">${escHtml(this._t("cal_btn"))}</button>` : ""}
                   ${this._mapOrder.length > 1 ? `
                     <select id="sel-map" style="flex:1 1 140px;min-width:0;max-width:100%;">${this._mapOrder.map((mid) => `<option value="${escHtml(mid)}" ${mid === this._activeMapId ? "selected" : ""}>${escHtml(this._maps[mid].friendlyName)}</option>`).join("")}</select>
                   ` : ""}
@@ -2942,6 +3118,34 @@ class PresenceZoneStudioCard extends HTMLElement {
                 </div>
               ` : ""}
 
+              ${this._calMode && viewCfg.mode === "map" ? (() => {
+                const { p1, p2 } = this._calMode;
+                if (!p1) {
+                  return `<div id="cal-banner" class="place-banner">
+                    <span>${escHtml(this._t("cal_step1"))}</span>
+                    ${this._globalPrefs.floorplanCal ? `<button id="btn-cal-reset" class="warn">${escHtml(this._t("cal_reset"))}</button>` : ""}
+                    <button id="btn-cal-cancel">${escHtml(this._t("cancel"))}</button>
+                  </div>`;
+                }
+                if (!p2) {
+                  return `<div id="cal-banner" class="place-banner">
+                    <span>${escHtml(this._t("cal_step2"))}</span>
+                    <button id="btn-cal-cancel">${escHtml(this._t("cancel"))}</button>
+                  </div>`;
+                }
+                const pxDist = Math.round(Math.hypot(p2.x - p1.x, p2.y - p1.y));
+                return `<div id="cal-banner" class="place-banner" style="flex-wrap:wrap;">
+                  <span>${escHtml(this._t("cal_step3", { px: pxDist }))}</span>
+                  <div class="rf">
+                    <input id="inp-cal-dist" type="text" inputmode="decimal" style="width:76px;" placeholder="${escHtml(this._t("cal_dist_ph"))}" value="${escHtml(this._calMode.distVal || "")}" />
+                    <select id="sel-cal-unit" style="width:auto;"><option value="m" ${this._calMode.unit !== "cm" ? "selected" : ""}>m</option><option value="cm" ${this._calMode.unit === "cm" ? "selected" : ""}>cm</option></select>
+                    <button id="btn-cal-apply" class="primary">${escHtml(this._t("cal_apply"))}</button>
+                    <button id="btn-cal-repick">${escHtml(this._t("cal_repick"))}</button>
+                    <button id="btn-cal-cancel">${escHtml(this._t("cancel"))}</button>
+                  </div>
+                </div>`;
+              })() : ""}
+
               ${this._placeMode && viewCfg.mode === "map" ? `
                 <div class="place-banner">
                   <span>${escHtml(this._t("place_banner_pre"))} <strong>${escHtml(placeLabel)}</strong> ${escHtml(this._t("place_banner_post"))}</span>
@@ -2949,7 +3153,7 @@ class PresenceZoneStudioCard extends HTMLElement {
                 </div>
               ` : ""}
 
-              <svg id="floor-svg" class="${this._placeMode ? "placing" : ""}" viewBox="${viewCfg.viewBox}" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:${viewCfg.baseVb.w.toFixed(1)}/${viewCfg.baseVb.h.toFixed(1)};">
+              <svg id="floor-svg" class="${this._placeMode || this._calMode ? "placing" : ""}" viewBox="${viewCfg.viewBox}" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:${viewCfg.baseVb.w.toFixed(1)}/${viewCfg.baseVb.h.toFixed(1)};">
                 ${svgInner}
               </svg>
 
@@ -3274,10 +3478,36 @@ class PresenceZoneStudioCard extends HTMLElement {
 
       on("#btn-place-sel", "click", () => {
         if (!this._selected) return;
+        this._calMode = null;
         this._placeMode = this._placeMode ? null : { type: this._selected.type, id: this._selected.id };
         this._render(true);
       });
       on("#btn-cancel-place", "click", () => { this._placeMode = null; this._render(true); });
+      on("#btn-calibrate", "click", () => {
+        this._placeMode = null;
+        this._calMode = this._calMode ? null : { p1: null, p2: null, distVal: "", unit: "m" };
+        this._render(true);
+      });
+      on("#btn-cal-cancel", "click", () => { this._calMode = null; this._render(true); });
+      on("#btn-cal-repick", "click", () => {
+        if (!this._calMode) return;
+        this._calMode = { p1: null, p2: null, distVal: this._calMode.distVal || "", unit: this._calMode.unit || "m" };
+        this._render(true);
+      });
+      on("#btn-cal-reset", "click", () => this._resetFloorplanCalibration());
+      on("#inp-cal-dist", "input", (e) => { if (this._calMode) this._calMode.distVal = e.target.value; });
+      on("#inp-cal-dist", "keydown", (e) => {
+        if (e.key === "Enter" && this._calMode) {
+          this._applyFloorplanCalibration(this._calMode.p1, this._calMode.p2, e.target.value, this._calMode.unit || "m");
+        }
+      });
+      on("#sel-cal-unit", "change", (e) => { if (this._calMode) this._calMode.unit = e.target.value; });
+      on("#btn-cal-apply", "click", () => {
+        if (!this._calMode) return;
+        const val = $("#inp-cal-dist")?.value ?? this._calMode.distVal;
+        const unit = $("#sel-cal-unit")?.value ?? this._calMode.unit ?? "m";
+        this._applyFloorplanCalibration(this._calMode.p1, this._calMode.p2, val, unit);
+      });
       on("#btn-demo", "click", () => { this._demoMode = !this._demoMode; this._render(true); });
       on("#btn-reload", "click", () => this._loadFromSensor());
       on("#btn-upload", "click", () => this._uploadToSensor());

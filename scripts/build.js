@@ -1008,6 +1008,107 @@ async function runCardTests() {
     throw new Error("Expected getConfigForm().computeLabel to return EN/DE labels");
   }
   console.log("Assertion 21 (Issue #8: i18n EN/DE auto-detection, config override, & getConfigForm): PASSED");
+
+  // 22. Issue #6: Standalone floorplan mode with interactive 2-point scale calibration + EN/DE i18n
+  const store22 = {};
+  global.localStorage = {
+    get length() { return Object.keys(store22).length; },
+    key(i) { return Object.keys(store22)[i] ?? null; },
+    getItem(k) { return Object.prototype.hasOwnProperty.call(store22, k) ? store22[k] : null; },
+    setItem(k, v) { store22[k] = String(v); },
+  };
+  const noVacHass = makeHass();
+  delete noVacHass.states["image.demo_vacuum_map"];
+
+  const fpEl = new Cls();
+  fpEl.setConfig({
+    type: "custom:presence-zone-studio-card",
+    background_image: "/local/floorplan.png",
+    floorplan_width_m: 10,
+  });
+  fpEl.hass = noVacHass;
+  const fpVc1 = fpEl._getViewConfig();
+  if (fpVc1.mode !== "map" || !fpVc1.isStandalone || Math.abs(fpVc1.scalePxPerMm - 0.1) > 1e-6) {
+    throw new Error(`Expected standalone map mode with floorplan_width_m=10 scale=0.1, got mode=${fpVc1.mode} standalone=${fpVc1.isStandalone} scale=${fpVc1.scalePxPerMm}`);
+  }
+  const fpHtml1 = fpEl.shadowRoot.innerHTML;
+  if (!fpHtml1.includes("<image ") || !fpHtml1.includes('href="/local/floorplan.png"') || !fpHtml1.includes('id="btn-calibrate"') || !fpHtml1.includes("📏 Calibrate")) {
+    throw new Error("Standalone floorplan EN view missing image or Calibrate button");
+  }
+
+  // German i18n for standalone calibration UI
+  fpEl.hass = { ...noVacHass, language: "de" };
+  fpEl._calMode = { p1: null, p2: null, distVal: "", unit: "m" };
+  fpEl._render(true);
+  let fpHtmlDe = fpEl.shadowRoot.innerHTML;
+  if (!fpHtmlDe.includes("📏 Kalibrieren") || !fpHtmlDe.includes("📏 Kalibrierung (1/2)")) {
+    throw new Error("Standalone floorplan DE view missing German calibration UI strings");
+  }
+  fpEl._calMode = { p1: { x: 100, y: 100 }, p2: { x: 500, y: 100 }, distVal: "4", unit: "m" };
+  fpEl._render(true);
+  fpHtmlDe = fpEl.shadowRoot.innerHTML;
+  if (!fpHtmlDe.includes('id="cal-line"') || !fpHtmlDe.includes('id="cal-p1"') || !fpHtmlDe.includes('id="cal-p2"') || !fpHtmlDe.includes("400 px")) {
+    throw new Error("Expected SVG calibration line, markers, and 400 px label");
+  }
+
+  // Apply 2-point calibration (400px / 4m = 0.1 px/mm, and test 5m = 0.08 px/mm overriding floorplan_width_m)
+  if (!fpEl._applyFloorplanCalibration({ x: 100, y: 100 }, { x: 500, y: 100 }, "5", "m")) {
+    throw new Error("Expected _applyFloorplanCalibration to succeed");
+  }
+  const fpVc2 = fpEl._getViewConfig();
+  if (Math.abs(fpVc2.scalePxPerMm - 0.08) > 1e-6) {
+    throw new Error(`Expected calibrated scalePxPerMm=0.08, got ${fpVc2.scalePxPerMm}`);
+  }
+
+  // Reload persistence overrides floorplan_width_m
+  const fpReload = new Cls();
+  fpReload.setConfig({
+    type: "custom:presence-zone-studio-card",
+    background_image: "/local/floorplan.png",
+    floorplan_width_m: 10,
+  });
+  fpReload.hass = noVacHass;
+  if (Math.abs(fpReload._getViewConfig().scalePxPerMm - 0.08) > 1e-6) {
+    throw new Error("Expected calibrated scalePxPerMm to persist across reload and override floorplan_width_m");
+  }
+
+  // Custom room in standalone mode must not shrink viewBox below image dimensions
+  fpReload._addCustomRoom("Office", "");
+  const fpVbAfterRoom = fpReload._getViewConfig().baseVb;
+  if (fpVbAfterRoom.w < 1000 || fpVbAfterRoom.h < 800) {
+    throw new Error(`Expected standalone viewBox to cover full image, got ${fpVbAfterRoom.w}x${fpVbAfterRoom.h}`);
+  }
+
+  // Export/Import round-trip preserves floorplanCal
+  const fpExported = fpReload._exportSettingsJson();
+  const fpImp = new Cls();
+  fpImp.setConfig({ type: "custom:presence-zone-studio-card", background_image: "/local/floorplan.png" });
+  fpImp.hass = noVacHass;
+  fpImp._resetFloorplanCalibration();
+  if (!fpImp._importSettingsJson(fpExported) || Math.abs(fpImp._getViewConfig().scalePxPerMm - 0.08) > 1e-6) {
+    throw new Error("Expected export/import round-trip to restore floorplanCal");
+  }
+
+  // getConfigForm includes floorplan_width_m with EN/DE labels
+  const fwSchema = form.schema.find((f) => f.name === "floorplan_width_m");
+  if (!fwSchema || form.computeLabel(fwSchema, { language: "en" }) !== "Floorplan width (m, optional)" || form.computeLabel(fwSchema, { language: "de" }) !== "Grundrissbreite (m, optional)") {
+    throw new Error("Expected floorplan_width_m in getConfigForm() with EN/DE labels");
+  }
+
+  // Existing vacuum map + background_rect continues to use customBg overlay
+  const vacBgEl = new Cls();
+  vacBgEl.setConfig({
+    type: "custom:presence-zone-studio-card",
+    map_entity: "image.demo_vacuum_map",
+    background_image: "/local/overlay.png",
+    background_rect: { x: 10, y: 20, w: 500, h: 400 },
+  });
+  vacBgEl.hass = makeHass();
+  const vacBgVc = vacBgEl._getViewConfig();
+  if (vacBgVc.isStandalone || !vacBgVc.customBg || vacBgVc.customBg.url !== "/local/overlay.png") {
+    throw new Error("Expected vacuum map + background_rect to preserve customBg overlay behavior");
+  }
+  console.log("Assertion 22 (Issue #6: Standalone floorplan mode, 2-point calibration, EN/DE i18n, & persistence): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });
