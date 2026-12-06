@@ -3,6 +3,9 @@ const CARD_VERSION = "1.1.0";
 const STORAGE_PREFIX = "presence_zone_studio_v1:";
 const SIMPLE_STORAGE_KEY = "presence_zone_studio_simple_v1";
 const GLOBAL_STORAGE_KEY = "presence_zone_studio_global_v1";
+const SYNC_META_KEY = "presence_zone_studio_sync_v1";
+const DEFAULT_HA_STORAGE_KEY = "presence_zone_studio_v1";
+const SYNC_DEBOUNCE_MS = 600;
 const STANDALONE_MAP_ID = "__standalone_floorplan__";
 const ZONE_PALETTE = ["#38bdf8", "#34d399", "#f59e0b", "#f472b6", "#a78bfa", "#fb7185"];
 
@@ -265,6 +268,21 @@ const I18N = {
     st_cal_invalid: "Please pick two distinct points and enter a distance > 0.",
     st_cal_reset: "Floorplan calibration reset.",
     pin_motion_glyph: "M",
+    cfg_sync_storage: "Configuration sync",
+    cfg_storage_key: "Sync profile key (optional)",
+    sync_lbl: "Home Assistant Sync",
+    sync_st_synced: "Synced with Home Assistant ({time})",
+    sync_st_ready: "Connected to Home Assistant (ready)",
+    sync_st_syncing: "Syncing...",
+    sync_st_local: "Local only (browser storage)",
+    sync_st_offline: "Offline (using local cache)",
+    sync_st_error: "Sync error: {err}",
+    sync_now_btn: "Sync now",
+    st_sync_pushed: "Configuration synced to Home Assistant.",
+    st_sync_pulled: "Newer configuration loaded from Home Assistant.",
+    st_sync_local_only: "Sync is set to local only.",
+    st_sync_offline: "Home Assistant WebSocket unavailable (offline).",
+    st_sync_err: "Home Assistant sync failed: {err}",
   },
   de: {
     cfg_title: "Kartentitel",
@@ -426,6 +444,21 @@ const I18N = {
     st_cal_invalid: "Bitte zwei verschiedene Punkte wählen und eine Distanz > 0 eingeben.",
     st_cal_reset: "Grundriss-Kalibrierung zurückgesetzt.",
     pin_motion_glyph: "B",
+    cfg_sync_storage: "Konfigurations-Sync",
+    cfg_storage_key: "Sync-Profilschlüssel (optional)",
+    sync_lbl: "Home Assistant Sync",
+    sync_st_synced: "Mit Home Assistant synchronisiert ({time})",
+    sync_st_ready: "Mit Home Assistant verbunden (bereit)",
+    sync_st_syncing: "Synchronisiere...",
+    sync_st_local: "Nur lokal (Browser-Speicher)",
+    sync_st_offline: "Offline (lokaler Cache aktiv)",
+    sync_st_error: "Sync-Fehler: {err}",
+    sync_now_btn: "Jetzt synchronisieren",
+    st_sync_pushed: "Konfiguration mit Home Assistant synchronisiert.",
+    st_sync_pulled: "Neuere Konfiguration aus Home Assistant geladen.",
+    st_sync_local_only: "Sync ist auf „Nur lokal“ eingestellt.",
+    st_sync_offline: "Home Assistant WebSocket nicht verfügbar (offline).",
+    st_sync_err: "Home Assistant Sync fehlgeschlagen: {err}",
   },
 };
 
@@ -573,6 +606,14 @@ class PresenceZoneStudioCard extends HTMLElement {
     this._pendingHassRender = false;
     this._focusTimer = null;
     this._discoveryKey = "";
+    this._clientId = "c_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+    this._syncState = "idle";
+    this._syncLastAt = 0;
+    this._syncError = "";
+    this._syncKeyLoaded = "";
+    this._syncUnsub = null;
+    this._syncPushTimer = null;
+    this._syncApplyingRemote = false;
     this.shadowRoot?.addEventListener?.("focusout", () => {
       clearTimeout(this._focusTimer);
       this._focusTimer = setTimeout(() => {
@@ -619,6 +660,19 @@ class PresenceZoneStudioCard extends HTMLElement {
         { name: "hide_sidebar", selector: { boolean: {} } },
         { name: "exclude_entities", selector: { entity: { domain: "binary_sensor", multiple: true } } },
         { name: "import_vacuum_rooms", selector: { boolean: {} } },
+        {
+          name: "sync_storage",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "ha_user", label: "Home Assistant (User Sync)" },
+                { value: "local", label: "Local only (Browser)" },
+              ],
+            },
+          },
+        },
+        { name: "storage_key", selector: { text: {} } },
       ],
       computeLabel: (schema, data) => {
         const lang = detectEditorLang(data);
@@ -652,7 +706,15 @@ class PresenceZoneStudioCard extends HTMLElement {
   setConfig(config) {
     try {
       const prevHide = Boolean(this._config?.hide_sidebar);
+      const prevSyncEnabled = this._isHaSyncEnabled();
+      const prevStorageKey = this._getHaStorageKey();
       this._config = config || {};
+      const nextSyncEnabled = this._isHaSyncEnabled();
+      const nextStorageKey = this._getHaStorageKey();
+      if (prevSyncEnabled !== nextSyncEnabled || prevStorageKey !== nextStorageKey) {
+        this._teardownHaSync();
+        if (!nextSyncEnabled) this._syncState = "local";
+      }
       const nextHide = Boolean(this._config.hide_sidebar);
       if (!this._configInitialized) {
         this._sidebarHidden = typeof this._globalPrefs.sidebarHidden === "boolean"
@@ -696,6 +758,7 @@ class PresenceZoneStudioCard extends HTMLElement {
     clearTimeout(this._resizeTimer);
     clearTimeout(this._statusTimer);
     clearTimeout(this._focusTimer);
+    this._teardownHaSync();
     this._activePointers.clear();
     this._drag = null;
     this._pinch = null;
@@ -761,6 +824,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       const prevHass = this._hass;
       this._hass = hass;
       if (!hass || !hass.states) return;
+      this._initHaSync();
 
       const nextDiscKey = this._discoveryKey ? this._buildDiscoveryKey(hass) : "";
       if (nextDiscKey && nextDiscKey === this._discoveryKey) {
@@ -966,9 +1030,15 @@ class PresenceZoneStudioCard extends HTMLElement {
     };
   }
 
-  _saveGlobalPrefs() { lsSetObj(GLOBAL_STORAGE_KEY, this._globalPrefs); }
+  _saveGlobalPrefs() {
+    lsSetObj(GLOBAL_STORAGE_KEY, this._globalPrefs);
+    this._markLocalMutation();
+  }
   _loadSimplePrefs() { return lsGetObj(SIMPLE_STORAGE_KEY); }
-  _saveSimplePrefs() { lsSetObj(SIMPLE_STORAGE_KEY, this._simplePrefs); }
+  _saveSimplePrefs() {
+    lsSetObj(SIMPLE_STORAGE_KEY, this._simplePrefs);
+    this._markLocalMutation();
+  }
   _loadSensorLocal(prefix) { return lsGetObj(`${STORAGE_PREFIX}${prefix}`); }
 
   _saveSensorLocal(prefix) {
@@ -980,6 +1050,291 @@ class PresenceZoneStudioCard extends HTMLElement {
       mapLabel: st.mapLabel,
       visible: st.visible !== false,
     });
+    this._markLocalMutation();
+  }
+
+  _isHaSyncEnabled() {
+    return String(this._config?.sync_storage || "ha_user").trim().toLowerCase() !== "local";
+  }
+
+  _getHaStorageKey() {
+    const raw = typeof this._config?.storage_key === "string" ? this._config.storage_key.trim() : "";
+    if (!raw) return DEFAULT_HA_STORAGE_KEY;
+    const clean = raw.replace(/[^a-zA-Z0-9._:-]/g, "_").slice(0, 64);
+    return clean ? `${DEFAULT_HA_STORAGE_KEY}:${clean}` : DEFAULT_HA_STORAGE_KEY;
+  }
+
+  _getSyncMetaKey() {
+    return `${SYNC_META_KEY}:${this._getHaStorageKey()}`;
+  }
+
+  _loadSyncMeta() {
+    return lsGetObj(this._getSyncMetaKey());
+  }
+
+  _saveSyncMeta(meta) {
+    lsSetObj(this._getSyncMetaKey(), meta);
+  }
+
+  _hasLocalSavedData() {
+    if (Object.keys(lsGetObj(GLOBAL_STORAGE_KEY)).length > 0) return true;
+    if (Object.keys(lsGetObj(SIMPLE_STORAGE_KEY)).length > 0) return true;
+    if (typeof localStorage !== "undefined" && typeof localStorage.length === "number" && typeof localStorage.key === "function") {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(STORAGE_PREFIX) && Object.keys(lsGetObj(k)).length > 0) return true;
+      }
+    }
+    return false;
+  }
+
+  _buildSyncPayload(updatedAt) {
+    return {
+      ...this._exportSettingsData(),
+      updatedAt,
+      clientId: this._clientId,
+    };
+  }
+
+  _markLocalMutation() {
+    if (this._syncApplyingRemote) return;
+    const now = Math.max(Date.now(), (this._syncLastAt || 0) + 1);
+    this._saveSyncMeta({ updatedAt: now, migrated: true });
+    this._scheduleHaSync();
+  }
+
+  _scheduleHaSync() {
+    if (!this._isHaSyncEnabled()) {
+      this._syncState = "local";
+      return;
+    }
+    clearTimeout(this._syncPushTimer);
+    if (!this._hass || typeof this._hass.callWS !== "function") {
+      this._syncState = "offline";
+      return;
+    }
+    this._syncPushTimer = setTimeout(() => {
+      this._pushToHaSync();
+    }, SYNC_DEBOUNCE_MS);
+  }
+
+  _teardownHaSync() {
+    clearTimeout(this._syncPushTimer);
+    this._syncPushTimer = null;
+    if (typeof this._syncUnsub === "function") {
+      try { this._syncUnsub(); } catch {}
+    } else if (this._syncUnsub && typeof this._syncUnsub.then === "function") {
+      this._syncUnsub.then((fn) => {
+        if (typeof fn === "function") {
+          try { fn(); } catch {}
+        }
+      }).catch(() => {});
+    }
+    this._syncUnsub = null;
+    this._syncKeyLoaded = "";
+  }
+
+  async _pushToHaSync() {
+    clearTimeout(this._syncPushTimer);
+    this._syncPushTimer = null;
+    if (!this._isHaSyncEnabled()) {
+      this._syncState = "local";
+      return false;
+    }
+    if (!this._hass || typeof this._hass.callWS !== "function") {
+      this._syncState = "offline";
+      return false;
+    }
+    const metaAt = Number(this._loadSyncMeta().updatedAt) || 0;
+    const updatedAt = Math.max(Date.now(), metaAt, (this._syncLastAt || 0) + 1);
+    this._saveSyncMeta({ updatedAt, migrated: true });
+    const payload = this._buildSyncPayload(updatedAt);
+    this._syncState = "syncing";
+    this._syncError = "";
+    try {
+      await this._hass.callWS({
+        type: "frontend/set_user_data",
+        key: this._getHaStorageKey(),
+        value: payload,
+      });
+      this._syncLastAt = updatedAt;
+      this._syncState = "synced";
+      this._syncError = "";
+      if (this._showTransfer) this._render(false);
+      return true;
+    } catch (err) {
+      this._syncState = "error";
+      this._syncError = err?.message || String(err);
+      if (this._showTransfer) this._render(false);
+      return false;
+    }
+  }
+
+  _initHaSync() {
+    if (!this._isHaSyncEnabled()) {
+      this._teardownHaSync();
+      this._syncState = "local";
+      return;
+    }
+    if (!this._hass || typeof this._hass.callWS !== "function") {
+      this._syncState = "offline";
+      return;
+    }
+    const key = this._getHaStorageKey();
+    if (this._syncKeyLoaded === key) return;
+    this._teardownHaSync();
+    this._syncKeyLoaded = key;
+    this._syncState = "syncing";
+    this._syncError = "";
+    if (typeof this._hass.connection?.subscribeMessage === "function") {
+      try {
+        const subPromise = this._hass.connection.subscribeMessage(
+          (msg) => {
+            if (this._syncKeyLoaded !== key) return;
+            const val = msg && Object.prototype.hasOwnProperty.call(msg, "value") ? msg.value : msg;
+            this._handleRemoteSyncData(val);
+          },
+          { type: "frontend/subscribe_user_data", key }
+        );
+        this._syncUnsub = subPromise;
+        Promise.resolve(subPromise)
+          .then((unsub) => {
+            if (this._syncKeyLoaded !== key) {
+              if (typeof unsub === "function") {
+                try { unsub(); } catch {}
+              }
+            } else {
+              this._syncUnsub = unsub;
+            }
+          })
+          .catch(() => {
+            if (this._syncKeyLoaded === key) this._pullFromHaSync(key);
+          });
+      } catch {
+        this._pullFromHaSync(key);
+      }
+    } else {
+      this._pullFromHaSync(key);
+    }
+  }
+
+  async _pullFromHaSync(expectedKey) {
+    if (!this._hass || typeof this._hass.callWS !== "function") return;
+    try {
+      const res = await this._hass.callWS({ type: "frontend/get_user_data", key: expectedKey });
+      if (this._syncKeyLoaded !== expectedKey) return;
+      await this._handleRemoteSyncData(res?.value ?? null);
+    } catch (err) {
+      if (this._syncKeyLoaded !== expectedKey) return;
+      this._syncState = "error";
+      this._syncError = err?.message || String(err);
+      if (this._showTransfer) this._render(false);
+    }
+  }
+
+  async _handleRemoteSyncData(remoteVal) {
+    if (!this._isHaSyncEnabled()) return;
+    const isObj = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+    const localAt = Number(this._loadSyncMeta().updatedAt) || 0;
+    const validRemote = isObj(remoteVal)
+      && (!remoteVal.app || remoteVal.app === CARD_TAG)
+      && (isObj(remoteVal.global) || isObj(remoteVal.simple) || isObj(remoteVal.sensors));
+
+    if (validRemote) {
+      const remoteAt = Number(remoteVal.updatedAt) || 0;
+      if (remoteVal.clientId && remoteVal.clientId === this._clientId && remoteAt <= this._syncLastAt) {
+        this._syncLastAt = Math.max(this._syncLastAt, remoteAt);
+        this._syncState = "synced";
+        this._syncError = "";
+        return;
+      }
+      if (remoteAt > localAt || (localAt === 0 && !this._hasLocalSavedData())) {
+        this._applySettingsData(remoteVal, { fromSync: true });
+        const effectiveAt = remoteAt || Date.now();
+        this._syncLastAt = effectiveAt;
+        this._saveSyncMeta({ updatedAt: effectiveAt, migrated: true });
+        this._syncState = "synced";
+        this._syncError = "";
+        this._discoveryKey = "";
+        this._renderedUiSignature = "";
+        this._renderedSignature = "";
+        if (this._hass) this.hass = this._hass;
+        else this._render(true);
+      } else if (localAt > remoteAt) {
+        await this._pushToHaSync();
+      } else {
+        this._syncLastAt = Math.max(this._syncLastAt, remoteAt);
+        this._syncState = "synced";
+        this._syncError = "";
+        if (this._showTransfer) this._render(false);
+      }
+    } else if (this._hasLocalSavedData()) {
+      await this._pushToHaSync();
+    } else {
+      this._syncState = "synced";
+      this._syncError = "";
+      if (this._showTransfer) this._render(false);
+    }
+  }
+
+  async _manualSyncNow() {
+    if (!this._isHaSyncEnabled()) {
+      this._setStatus(this._t("st_sync_local_only"), true);
+      return false;
+    }
+    if (!this._hass || typeof this._hass.callWS !== "function") {
+      this._setStatus(this._t("st_sync_offline"), true);
+      return false;
+    }
+    const key = this._getHaStorageKey();
+    const localAt = Number(this._loadSyncMeta().updatedAt) || 0;
+    try {
+      const res = await this._hass.callWS({ type: "frontend/get_user_data", key });
+      const remoteVal = res?.value ?? null;
+      const isObj = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+      const validRemote = isObj(remoteVal)
+        && (!remoteVal.app || remoteVal.app === CARD_TAG)
+        && (isObj(remoteVal.global) || isObj(remoteVal.simple) || isObj(remoteVal.sensors));
+      const remoteAt = validRemote ? (Number(remoteVal.updatedAt) || 0) : 0;
+      if (validRemote && remoteAt > localAt) {
+        await this._handleRemoteSyncData(remoteVal);
+        this._setStatus(this._t("st_sync_pulled"));
+        return true;
+      }
+    } catch (err) {
+      this._syncState = "error";
+      this._syncError = err?.message || String(err);
+      this._setStatus(this._t("st_sync_err", { err: this._syncError }), true);
+      return false;
+    }
+    const ok = await this._pushToHaSync();
+    if (ok) {
+      this._setStatus(this._t("st_sync_pushed"));
+    } else {
+      this._setStatus(this._t("st_sync_err", { err: this._syncError || "?" }), true);
+    }
+    return ok;
+  }
+
+  _getSyncStatusText() {
+    if (!this._isHaSyncEnabled() || this._syncState === "local") return this._t("sync_st_local");
+    if (this._syncState === "syncing") return this._t("sync_st_syncing");
+    if (this._syncState === "offline") return this._t("sync_st_offline");
+    if (this._syncState === "error") return this._t("sync_st_error", { err: this._syncError || "?" });
+    if (this._syncState === "synced") {
+      if (this._syncLastAt > 0) {
+        const locale = this._lang() === "de" ? "de-DE" : "en-US";
+        let timeStr = "";
+        try {
+          timeStr = new Date(this._syncLastAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+        } catch {
+          timeStr = new Date(this._syncLastAt).toISOString().slice(11, 16);
+        }
+        return this._t("sync_st_synced", { time: timeStr });
+      }
+      return this._t("sync_st_ready");
+    }
+    return this._t("sync_st_ready");
   }
 
   _exportSettingsData() {
@@ -1024,107 +1379,121 @@ class PresenceZoneStudioCard extends HTMLElement {
     let data;
     try { data = JSON.parse(txt); } catch (err) { this._setStatus(this._t("st_import_invalid_json", { err: err?.message || err }), true); return false; }
     const isObj = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
-    const isNum = (v) => typeof v === "number" && Number.isFinite(v);
-    const isStr = (v) => typeof v === "string";
-    const isBool = (v) => typeof v === "boolean";
     if (!isObj(data) || (data.app && data.app !== CARD_TAG)) { this._setStatus(this._t("st_import_unknown_fmt"), true); return false; }
     if (!isObj(data.global) && !isObj(data.simple) && !isObj(data.sensors)) { this._setStatus(this._t("st_import_no_settings"), true); return false; }
 
-    if (isObj(data.global)) {
-      const g = data.global;
-      if (isBool(g.showBeams)) this._globalPrefs.showBeams = g.showBeams;
-      if (g.orientation === "auto" || g.orientation === "portrait" || g.orientation === "landscape") this._globalPrefs.orientation = g.orientation;
-      if (isNum(g.mapOpacity)) this._globalPrefs.mapOpacity = clamp(g.mapOpacity, 0.1, 1);
-      if (isStr(g.zoomRoomId)) this._globalPrefs.zoomRoomId = g.zoomRoomId;
-      if (Array.isArray(g.ignoredEntities)) {
-        this._globalPrefs.ignoredEntities = g.ignoredEntities.filter((v) => isStr(v) && v.trim()).slice(0, 200);
-      }
-      if (isBool(g.useVacuumRooms) || g.useVacuumRooms === null) this._globalPrefs.useVacuumRooms = g.useVacuumRooms;
-      if (isBool(g.sidebarHidden) || g.sidebarHidden === null) {
-        this._globalPrefs.sidebarHidden = g.sidebarHidden;
-        this._sidebarHidden = isBool(g.sidebarHidden) ? g.sidebarHidden : Boolean(this._config?.hide_sidebar);
-      }
-      if (Array.isArray(g.hiddenRooms)) {
-        this._globalPrefs.hiddenRooms = g.hiddenRooms.filter((v) => isStr(v) && v.trim()).slice(0, 100);
-      }
-      if (Array.isArray(g.customRooms)) {
-        this._globalPrefs.customRooms = g.customRooms
-          .filter((r) => isObj(r) && isStr(r.id) && r.id.trim() && isStr(r.name) && r.name.trim() && ["minX", "minY", "maxX", "maxY"].every((k) => isNum(r[k])))
-          .slice(0, 50)
-          .map((r) => ({ id: r.id.trim(), name: r.name.trim(), areaId: isStr(r.areaId) ? r.areaId : "", minX: Math.min(r.minX, r.maxX), minY: Math.min(r.minY, r.maxY), maxX: Math.max(r.minX, r.maxX), maxY: Math.max(r.minY, r.maxY) }));
-      }
-      if (isStr(g.mapEntityId)) {
-        this._globalPrefs.mapEntityId = g.mapEntityId;
-        if (g.mapEntityId && this._maps[g.mapEntityId]) {
-          this._activeMapId = g.mapEntityId;
-          this._ensureMapImageLoaded(this._maps[g.mapEntityId].pictureUrl);
-        }
-      }
-      if (g.floorplanCal === null) {
-        this._globalPrefs.floorplanCal = null;
-      } else if (isObj(g.floorplanCal)) {
-        const sc = this._sanitizeFloorplanCal(g.floorplanCal);
-        if (sc) this._globalPrefs.floorplanCal = sc;
-      }
-      this._manualVb = null;
-      this._saveGlobalPrefs();
-    }
-
-    if (isObj(data.simple)) {
-      for (const [eid, sp] of Object.entries(data.simple)) {
-        if (!isSafeKey(eid) || !isObj(sp)) continue;
-        const c = this._simplePrefs[eid] || {};
-        this._simplePrefs[eid] = {
-          mapX: isNum(sp.mapX) ? roundInt(sp.mapX) : (c.mapX ?? 1100),
-          mapY: isNum(sp.mapY) ? roundInt(sp.mapY) : (c.mapY ?? 550),
-          visible: isBool(sp.visible) ? sp.visible : (c.visible ?? true),
-          label: isStr(sp.label) ? sp.label : (c.label ?? ""),
-          shape: (sp.shape === "circle" || sp.shape === "beam") ? sp.shape : (c.shape || "beam"),
-          angleDeg: isNum(sp.angleDeg) ? ((roundInt(sp.angleDeg) % 360) + 360) % 360 : (c.angleDeg ?? 0),
-          fovDeg: isNum(sp.fovDeg) ? clamp(roundInt(sp.fovDeg), 5, 355) : (c.fovDeg ?? 100),
-          rangeMm: isNum(sp.rangeMm) ? clamp(roundInt(sp.rangeMm), 0, 10000) : (c.rangeMm ?? 2000),
-        };
-      }
-      this._ensureSimplePlacements();
-      this._saveSimplePrefs();
-    }
-
-    if (isObj(data.sensors)) {
-      for (const [prefix, sd] of Object.entries(data.sensors)) {
-        if (!isSafeKey(prefix) || !isObj(sd)) continue;
-        const ex = this._sensorStates[prefix] || this._loadSensorLocal(prefix);
-        const mount = isObj(sd.mount) && isNum(sd.mount.mapX) && isNum(sd.mount.mapY)
-          ? { mapX: roundInt(sd.mount.mapX), mapY: roundInt(sd.mount.mapY), angleDeg: isNum(sd.mount.angleDeg) ? sd.mount.angleDeg : 0, mirrorX: Boolean(sd.mount.mirrorX) }
-          : (ex.mount || this._defaultMountForSensor(prefix));
-        const mapLabel = isStr(sd.mapLabel) ? sd.mapLabel : ex.mapLabel;
-        const visible = isBool(sd.visible) ? sd.visible : (ex.visible !== false);
-        const zones = isObj(ex.zones) ? { ...ex.zones } : {};
-        if (isObj(sd.zones)) {
-          for (const [idxStr, zd] of Object.entries(sd.zones)) {
-            if (!isSafeKey(idxStr) || !isObj(zd)) continue;
-            const pz = zones[idxStr] || {};
-            const ok = ["x1", "y1", "x2", "y2"].every((k) => isNum(zd[k]));
-            const rect = ok ? normalizeRect(zd) : (isNum(pz.x1) ? normalizeRect(pz) : { x1: 0, y1: 0, x2: 0, y2: 0 });
-            zones[idxStr] = {
-              name: isStr(zd.name) ? zd.name : (pz.name || `Zone ${idxStr}`),
-              color: safeColor(zd.color, pz.color || ZONE_PALETTE[0]),
-              counterEntityId: isStr(zd.counterEntityId) ? zd.counterEntityId : (pz.counterEntityId || ""),
-              x1: rect.x1, y1: rect.y1, x2: rect.x2, y2: rect.y2,
-            };
-          }
-        }
-        const savedObj = { zones, mount, mapLabel, visible };
-        lsSetObj(`${STORAGE_PREFIX}${prefix}`, savedObj);
-        if (this._sensorStates[prefix]) this._sensorStates[prefix] = savedObj;
-        else if (this._sensors[prefix] && this._hass?.states) this._ensureSensorDraft(prefix, this._hass.states);
-      }
-    }
-
+    this._applySettingsData(data, { fromSync: false });
     this._importDraft = "";
     this._showTransfer = false;
     this._setStatus(this._t("st_import_ok"));
+    if (this._isHaSyncEnabled()) {
+      this._pushToHaSync();
+    }
     this._render(true);
     return true;
+  }
+
+  _applySettingsData(data, { fromSync = false } = {}) {
+    const isObj = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+    const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+    const isStr = (v) => typeof v === "string";
+    const isBool = (v) => typeof v === "boolean";
+    const prevApplying = this._syncApplyingRemote;
+    if (fromSync) this._syncApplyingRemote = true;
+    try {
+      if (isObj(data.global)) {
+        const g = data.global;
+        if (isBool(g.showBeams)) this._globalPrefs.showBeams = g.showBeams;
+        if (g.orientation === "auto" || g.orientation === "portrait" || g.orientation === "landscape") this._globalPrefs.orientation = g.orientation;
+        if (isNum(g.mapOpacity)) this._globalPrefs.mapOpacity = clamp(g.mapOpacity, 0.1, 1);
+        if (isStr(g.zoomRoomId)) this._globalPrefs.zoomRoomId = g.zoomRoomId;
+        if (Array.isArray(g.ignoredEntities)) {
+          this._globalPrefs.ignoredEntities = g.ignoredEntities.filter((v) => isStr(v) && v.trim()).slice(0, 200);
+        }
+        if (isBool(g.useVacuumRooms) || g.useVacuumRooms === null) this._globalPrefs.useVacuumRooms = g.useVacuumRooms;
+        if (isBool(g.sidebarHidden) || g.sidebarHidden === null) {
+          this._globalPrefs.sidebarHidden = g.sidebarHidden;
+          this._sidebarHidden = isBool(g.sidebarHidden) ? g.sidebarHidden : Boolean(this._config?.hide_sidebar);
+        }
+        if (Array.isArray(g.hiddenRooms)) {
+          this._globalPrefs.hiddenRooms = g.hiddenRooms.filter((v) => isStr(v) && v.trim()).slice(0, 100);
+        }
+        if (Array.isArray(g.customRooms)) {
+          this._globalPrefs.customRooms = g.customRooms
+            .filter((r) => isObj(r) && isStr(r.id) && r.id.trim() && isStr(r.name) && r.name.trim() && ["minX", "minY", "maxX", "maxY"].every((k) => isNum(r[k])))
+            .slice(0, 50)
+            .map((r) => ({ id: r.id.trim(), name: r.name.trim(), areaId: isStr(r.areaId) ? r.areaId : "", minX: Math.min(r.minX, r.maxX), minY: Math.min(r.minY, r.maxY), maxX: Math.max(r.minX, r.maxX), maxY: Math.max(r.minY, r.maxY) }));
+        }
+        if (isStr(g.mapEntityId)) {
+          this._globalPrefs.mapEntityId = g.mapEntityId;
+          if (g.mapEntityId && this._maps[g.mapEntityId]) {
+            this._activeMapId = g.mapEntityId;
+            this._ensureMapImageLoaded(this._maps[g.mapEntityId].pictureUrl);
+          }
+        }
+        if (g.floorplanCal === null) {
+          this._globalPrefs.floorplanCal = null;
+        } else if (isObj(g.floorplanCal)) {
+          const sc = this._sanitizeFloorplanCal(g.floorplanCal);
+          if (sc) this._globalPrefs.floorplanCal = sc;
+        }
+        this._manualVb = null;
+        this._saveGlobalPrefs();
+      }
+
+      if (isObj(data.simple)) {
+        for (const [eid, sp] of Object.entries(data.simple)) {
+          if (!isSafeKey(eid) || !isObj(sp)) continue;
+          const c = this._simplePrefs[eid] || {};
+          this._simplePrefs[eid] = {
+            mapX: isNum(sp.mapX) ? roundInt(sp.mapX) : (c.mapX ?? 1100),
+            mapY: isNum(sp.mapY) ? roundInt(sp.mapY) : (c.mapY ?? 550),
+            visible: isBool(sp.visible) ? sp.visible : (c.visible ?? true),
+            label: isStr(sp.label) ? sp.label : (c.label ?? ""),
+            shape: (sp.shape === "circle" || sp.shape === "beam") ? sp.shape : (c.shape || "beam"),
+            angleDeg: isNum(sp.angleDeg) ? ((roundInt(sp.angleDeg) % 360) + 360) % 360 : (c.angleDeg ?? 0),
+            fovDeg: isNum(sp.fovDeg) ? clamp(roundInt(sp.fovDeg), 5, 355) : (c.fovDeg ?? 100),
+            rangeMm: isNum(sp.rangeMm) ? clamp(roundInt(sp.rangeMm), 0, 10000) : (c.rangeMm ?? 2000),
+          };
+        }
+        this._ensureSimplePlacements();
+        this._saveSimplePrefs();
+      }
+
+      if (isObj(data.sensors)) {
+        for (const [prefix, sd] of Object.entries(data.sensors)) {
+          if (!isSafeKey(prefix) || !isObj(sd)) continue;
+          const ex = this._sensorStates[prefix] || this._loadSensorLocal(prefix);
+          const mount = isObj(sd.mount) && isNum(sd.mount.mapX) && isNum(sd.mount.mapY)
+            ? { mapX: roundInt(sd.mount.mapX), mapY: roundInt(sd.mount.mapY), angleDeg: isNum(sd.mount.angleDeg) ? sd.mount.angleDeg : 0, mirrorX: Boolean(sd.mount.mirrorX) }
+            : (ex.mount || this._defaultMountForSensor(prefix));
+          const mapLabel = isStr(sd.mapLabel) ? sd.mapLabel : ex.mapLabel;
+          const visible = isBool(sd.visible) ? sd.visible : (ex.visible !== false);
+          const zones = isObj(ex.zones) ? { ...ex.zones } : {};
+          if (isObj(sd.zones)) {
+            for (const [idxStr, zd] of Object.entries(sd.zones)) {
+              if (!isSafeKey(idxStr) || !isObj(zd)) continue;
+              const pz = zones[idxStr] || {};
+              const ok = ["x1", "y1", "x2", "y2"].every((k) => isNum(zd[k]));
+              const rect = ok ? normalizeRect(zd) : (isNum(pz.x1) ? normalizeRect(pz) : { x1: 0, y1: 0, x2: 0, y2: 0 });
+              zones[idxStr] = {
+                name: isStr(zd.name) ? zd.name : (pz.name || `Zone ${idxStr}`),
+                color: safeColor(zd.color, pz.color || ZONE_PALETTE[0]),
+                counterEntityId: isStr(zd.counterEntityId) ? zd.counterEntityId : (pz.counterEntityId || ""),
+                x1: rect.x1, y1: rect.y1, x2: rect.x2, y2: rect.y2,
+              };
+            }
+          }
+          const savedObj = { zones, mount, mapLabel, visible };
+          lsSetObj(`${STORAGE_PREFIX}${prefix}`, savedObj);
+          if (this._sensorStates[prefix]) this._sensorStates[prefix] = savedObj;
+          else if (this._sensors[prefix] && this._hass?.states) this._ensureSensorDraft(prefix, this._hass.states);
+        }
+        if (!fromSync) this._markLocalMutation();
+      }
+    } finally {
+      this._syncApplyingRemote = prevApplying;
+    }
   }
 
   async _copyExportText() {
@@ -3362,6 +3731,13 @@ class PresenceZoneStudioCard extends HTMLElement {
   _renderTransferPanel() {
     return `
       <div id="transfer-panel" class="tr-box">
+        <div id="sync-status-box" class="simple-row mb8" style="padding:6px 8px;">
+          <div class="mw0" style="flex:1;">
+            <div class="sr-t">${escHtml(this._t("sync_lbl"))}</div>
+            <div class="m7 el">${escHtml(this._getSyncStatusText())}</div>
+          </div>
+          <button id="btn-sync-now" class="sh0">${escHtml(this._t("sync_now_btn"))}</button>
+        </div>
         <div class="field">
           <label>${escHtml(this._t("export_lbl"))}</label>
           <textarea id="txt-export" readonly rows="3" class="tr-ta" style="color:#93c5fd;">${escHtml(this._exportSettingsJson())}</textarea>
@@ -3625,6 +4001,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       on("#btn-restore-rooms", "click", () => this._restoreHiddenRooms());
       on("#btn-toggle-transfer", "click", () => { this._showTransfer = !this._showTransfer; this._render(true); });
       on("#btn-transfer-close", "click", () => { this._showTransfer = false; this._render(true); });
+      on("#btn-sync-now", "click", () => this._manualSyncNow());
       on("#btn-export-copy", "click", () => this._copyExportText());
       on("#btn-export-file", "click", () => this._downloadExportFile());
       on("#txt-import", "input", (e) => { this._importDraft = e.target.value; });

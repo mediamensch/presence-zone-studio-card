@@ -582,10 +582,11 @@ async function runCardTests() {
   if (h8.callLog.length !== 2 || h8.callLog[0].entity_id !== "number.living_radar_zone_1_x1" || h8.callLog[1].entity_id !== "number.living_radar_zone_2_y2") {
     throw new Error(`Expected only 2 changed coordinates written, got ${JSON.stringify(h8.callLog)}`);
   }
-  if (h8.wsLog.length !== 7) {
-    throw new Error(`Expected 7 entity registry renames (2+3+2, skipping unchanged Z1 All & Z3 All), got ${h8.wsLog.length}: ${JSON.stringify(h8.wsLog)}`);
+  const renameWsCalls = h8.wsLog.filter((w) => w.type === "config/entity_registry/update");
+  if (renameWsCalls.length !== 7) {
+    throw new Error(`Expected 7 entity registry renames (2+3+2, skipping unchanged Z1 All & Z3 All), got ${renameWsCalls.length}: ${JSON.stringify(renameWsCalls)}`);
   }
-  if (!h8.wsLog.some((w) => w.entity_id === "sensor.living_radar_zone_2_all_target_count" && w.name === "Schreibtisch All Target Count")) {
+  if (!renameWsCalls.some((w) => w.entity_id === "sensor.living_radar_zone_2_all_target_count" && w.name === "Schreibtisch All Target Count")) {
     throw new Error("Expected Zone 2 All Target Count rename to Schreibtisch All Target Count");
   }
   console.log("Assertion 8 (Zone-1/2/3 auto-heal, HA rename via WS, live targets in Overview, & LD2450 visibility toggle): PASSED");
@@ -1109,6 +1110,169 @@ async function runCardTests() {
     throw new Error("Expected vacuum map + background_rect to preserve customBg overlay behavior");
   }
   console.log("Assertion 22 (Issue #6: Standalone floorplan mode, 2-point calibration, EN/DE i18n, & persistence): PASSED");
+
+  // 23. Issue #7: Home Assistant cross-device sync (migration, remote load, conflict safety, subscribeMessage, local mode, EN/DE i18n)
+  const syncStore = {};
+  global.localStorage = {
+    get length() { return Object.keys(syncStore).length; },
+    key(i) { return Object.keys(syncStore)[i] ?? null; },
+    getItem(k) { return Object.prototype.hasOwnProperty.call(syncStore, k) ? syncStore[k] : null; },
+    setItem(k, v) { syncStore[k] = String(v); },
+  };
+  const clearSyncStore = () => { for (const k of Object.keys(syncStore)) delete syncStore[k]; };
+  const haUserData = {};
+  const wsCalls = [];
+  const subListeners = {};
+  const makeSyncHass = (lang = "en") => ({
+    ...makeHass(),
+    language: lang,
+    callWS: async (msg) => {
+      wsCalls.push(msg);
+      if (msg.type === "frontend/get_user_data") {
+        return { value: Object.prototype.hasOwnProperty.call(haUserData, msg.key) ? haUserData[msg.key] : null };
+      }
+      if (msg.type === "frontend/set_user_data") {
+        haUserData[msg.key] = JSON.parse(JSON.stringify(msg.value));
+        if (subListeners[msg.key]) {
+          for (const cb of subListeners[msg.key]) cb({ value: haUserData[msg.key] });
+        }
+        return {};
+      }
+      return {};
+    },
+    connection: {
+      subscribeMessage: async (cb, msg) => {
+        wsCalls.push(msg);
+        if (msg.type === "frontend/subscribe_user_data") {
+          subListeners[msg.key] = subListeners[msg.key] || [];
+          subListeners[msg.key].push(cb);
+          const initial = Object.prototype.hasOwnProperty.call(haUserData, msg.key) ? haUserData[msg.key] : null;
+          cb({ value: initial });
+          return () => {
+            subListeners[msg.key] = (subListeners[msg.key] || []).filter((fn) => fn !== cb);
+          };
+        }
+        return () => {};
+      },
+    },
+  });
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
+
+  // 23a. Seed localStorage and verify automatic migration to HA user_data
+  syncStore["presence_zone_studio_global_v1"] = JSON.stringify({ orientation: "portrait", mapOpacity: 0.72, showBeams: false });
+  syncStore["presence_zone_studio_simple_v1"] = JSON.stringify({
+    "binary_sensor.bewegungsmelder_bad_occupancy": { mapX: 1650, mapY: 820, visible: true, label: "Bad Sync", shape: "beam", angleDeg: 90, fovDeg: 110, rangeMm: 2500 },
+  });
+  syncStore["presence_zone_studio_v1:demo_radar"] = JSON.stringify({
+    mount: { mapX: 1444, mapY: 666, angleDeg: 45, mirrorX: false },
+    mapLabel: "Synced Radar",
+    visible: true,
+    zones: { "1": { name: "Couch", color: "#38bdf8", counterEntityId: "", x1: -500, y1: 500, x2: 500, y2: 1500 } },
+  });
+
+  const syncEl1 = new Cls();
+  syncEl1.setConfig({ type: "custom:presence-zone-studio-card", title: "Desktop" });
+  syncEl1.hass = makeSyncHass("en");
+  await flushMicrotasks();
+
+  const migrated = haUserData["presence_zone_studio_v1"];
+  if (!migrated || migrated.app !== "presence-zone-studio-card" || typeof migrated.updatedAt !== "number" || !migrated.clientId) {
+    throw new Error("Expected automatic migration to HA frontend/set_user_data with updatedAt & clientId");
+  }
+  if (migrated.global?.orientation !== "portrait" || migrated.sensors?.demo_radar?.mapLabel !== "Synced Radar" || migrated.simple?.["binary_sensor.bewegungsmelder_bad_occupancy"]?.label !== "Bad Sync") {
+    throw new Error("Migrated HA payload missing expected global/simple/sensor fields");
+  }
+
+  // 23b. Fresh device (empty localStorage) loads config from HA
+  clearSyncStore();
+  const syncEl2 = new Cls();
+  syncEl2.setConfig({ type: "custom:presence-zone-studio-card", title: "Mobile" });
+  syncEl2.hass = makeSyncHass("de");
+  await flushMicrotasks();
+
+  if (syncEl2._globalPrefs.orientation !== "portrait" || syncEl2._sensorStates["demo_radar"]?.mapLabel !== "Synced Radar" || syncEl2._simplePrefs["binary_sensor.bewegungsmelder_bad_occupancy"]?.label !== "Bad Sync") {
+    throw new Error("Fresh device did not load configuration from HA user data");
+  }
+  if (!syncStore["presence_zone_studio_global_v1"]) {
+    throw new Error("Expected fresh device to populate localStorage cache after loading from HA");
+  }
+
+  // 23c. Conflict safety: older remote must NOT overwrite newer local, and pushes newer local instead
+  const wsBeforeConflict = wsCalls.length;
+  syncEl2._sensorStates["demo_radar"].mapLabel = "Newer Local";
+  syncEl2._saveSensorLocal("demo_radar");
+  const newerLocalAt = JSON.parse(syncStore["presence_zone_studio_sync_v1:presence_zone_studio_v1"]).updatedAt;
+  const olderRemote = JSON.parse(JSON.stringify(migrated));
+  olderRemote.updatedAt = newerLocalAt - 5000;
+  olderRemote.clientId = "other_client";
+  olderRemote.sensors.demo_radar.mapLabel = "Stale Remote";
+  await syncEl2._handleRemoteSyncData(olderRemote);
+  if (syncEl2._sensorStates["demo_radar"].mapLabel !== "Newer Local") {
+    throw new Error("Older remote payload must NOT overwrite newer local configuration");
+  }
+  if (haUserData["presence_zone_studio_v1"].sensors.demo_radar.mapLabel !== "Newer Local") {
+    throw new Error("Expected conflict handler to push newer local configuration to HA");
+  }
+
+  // 23d. Newer remote update pushed via subscribeMessage updates device 1 without echo loop
+  const setCountBeforePush = wsCalls.filter((c) => c.type === "frontend/set_user_data").length;
+  const pushUpdate = JSON.parse(JSON.stringify(haUserData["presence_zone_studio_v1"]));
+  pushUpdate.updatedAt = newerLocalAt + 5000;
+  pushUpdate.clientId = "mobile_other";
+  pushUpdate.sensors.demo_radar.mapLabel = "Tablet Update";
+  for (const cb of subListeners["presence_zone_studio_v1"] || []) cb({ value: pushUpdate });
+  await flushMicrotasks();
+  if (syncEl1._sensorStates["demo_radar"].mapLabel !== "Tablet Update") {
+    throw new Error("Expected live subscribeMessage update to apply newer remote configuration");
+  }
+  const setCountAfterPush = wsCalls.filter((c) => c.type === "frontend/set_user_data").length;
+  if (setCountAfterPush !== setCountBeforePush) {
+    throw new Error("Applying remote sync update must NOT trigger an echo set_user_data write-back");
+  }
+
+  // 23e. Custom storage_key & sync_storage: "local"
+  clearSyncStore();
+  const wsBeforeLocal = wsCalls.length;
+  const localOnlyEl = new Cls();
+  localOnlyEl.setConfig({ type: "custom:presence-zone-studio-card", sync_storage: "local", storage_key: "upper floor!" });
+  if (localOnlyEl._getHaStorageKey() !== "presence_zone_studio_v1:upper_floor_") {
+    throw new Error(`Expected sanitized storage_key, got ${localOnlyEl._getHaStorageKey()}`);
+  }
+  localOnlyEl.hass = makeSyncHass("en");
+  await flushMicrotasks();
+  if (wsCalls.length !== wsBeforeLocal) {
+    throw new Error("sync_storage: 'local' must NOT make any Home Assistant WebSocket calls");
+  }
+
+  // 23f. UI & EN/DE i18n checks
+  syncEl1._showTransfer = true;
+  syncEl1._render(true);
+  const trEn = syncEl1.shadowRoot.innerHTML;
+  if (!trEn.includes('id="sync-status-box"') || !trEn.includes('id="btn-sync-now"') || !trEn.includes("Home Assistant Sync") || !trEn.includes("Sync now")) {
+    throw new Error("Transfer panel missing EN sync status box or Sync now button");
+  }
+  syncEl2._showTransfer = true;
+  syncEl2._render(true);
+  const trDe = syncEl2.shadowRoot.innerHTML;
+  if (!trDe.includes('id="sync-status-box"') || !trDe.includes('id="btn-sync-now"') || !trDe.includes("Jetzt synchronisieren")) {
+    throw new Error("Transfer panel missing DE sync status box or Jetzt synchronisieren button");
+  }
+  const syncStorageSchema = form.schema.find((f) => f.name === "sync_storage");
+  const storageKeySchema = form.schema.find((f) => f.name === "storage_key");
+  if (!syncStorageSchema || !storageKeySchema
+    || form.computeLabel(syncStorageSchema, { language: "en" }) !== "Configuration sync"
+    || form.computeLabel(syncStorageSchema, { language: "de" }) !== "Konfigurations-Sync"
+    || form.computeLabel(storageKeySchema, { language: "en" }) !== "Sync profile key (optional)"
+    || form.computeLabel(storageKeySchema, { language: "de" }) !== "Sync-Profilschlüssel (optional)") {
+    throw new Error("getConfigForm() missing sync_storage/storage_key or EN/DE labels");
+  }
+
+  syncEl1.disconnectedCallback();
+  syncEl2.disconnectedCallback();
+  localOnlyEl.disconnectedCallback();
+  console.log("Assertion 23 (Issue #7: Home Assistant cross-device sync, migration, conflict safety, local mode, & EN/DE i18n): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });
