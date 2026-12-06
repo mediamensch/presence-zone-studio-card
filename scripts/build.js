@@ -323,7 +323,7 @@ async function runCardTests() {
   if (!html.includes('>WZ (off)</text>')) throw new Error("LD2450 SVG did not render custom mapLabel WZ");
   el._selectByKey("");
   html = el.shadowRoot.innerHTML;
-  if (!html.includes('>WZ (off)</text>') || !html.includes('Wohnzimmerpräsenz (Zonen)') || !html.includes('binary_sensor.demo_radar_presence')) {
+  if (!html.includes('>WZ (off)</text>') || !html.includes('Wohnzimmerpräsenz (Zones)') || !html.includes('binary_sensor.demo_radar_presence')) {
     throw new Error("Overview must keep standard LD2450 name/entity while SVG shows custom mapLabel");
   }
   console.log("Assertion 2 (Selected LD2450 edit panel, bottom Platzieren, & minimalist mapLabel): PASSED");
@@ -457,7 +457,7 @@ async function runCardTests() {
   el3._imgCache["data:image/jpeg;base64,TEST"] = { loaded: false, loading: false, error: true, width: 1000, height: 800 };
   el3._render(true);
   html = el3.shadowRoot.innerHTML;
-  if (!html.includes('/api/image_proxy/image.demo_vacuum_map?token=demo') || html.includes('href="data:image/jpeg;base64,TEST"') || !html.includes('Bild-Fehler: data:image/jpeg;base64,TEST')) {
+  if (!html.includes('/api/image_proxy/image.demo_vacuum_map?token=demo') || html.includes('href="data:image/jpeg;base64,TEST"') || !html.includes('Image error: data:image/jpeg;base64,TEST')) {
     throw new Error("Expected fallback to Roborock map when custom background fails to load");
   }
   console.log("Assertion 7 (Custom background image calibrated to old map coords + glare clamp + fallback): PASSED");
@@ -650,7 +650,7 @@ async function runCardTests() {
   // 10b. eMotion Air device controls discovery & rendering
   el5._selectByKey("simple:binary_sensor.demo_switch_bad_occupancy");
   html = el5.shadowRoot.innerHTML;
-  for (const req of ["Geräte-Einstellungen (4)", "Absence timeout", "Trith", "Freq", "Radar enable", 'data-dev-switch="switch.demo_switch_bad_radar_enable"', 'data-dev-num="number.demo_switch_bad_absence_timeout"']) {
+  for (const req of ["Device settings (4)", "Absence timeout", "Trith", "Freq", "Radar enable", 'data-dev-switch="switch.demo_switch_bad_radar_enable"', 'data-dev-num="number.demo_switch_bad_absence_timeout"']) {
     if (!html.includes(req)) throw new Error(`eMotion Air edit panel missing ${req}`);
   }
   await el5._toggleSwitch("switch.demo_switch_bad_radar_enable");
@@ -659,7 +659,7 @@ async function runCardTests() {
   // 10c. Deadzones (Filter mode) UI + red dashed polygon + select_option
   el5._selectByKey("ld2450:living_radar");
   html = el5.shadowRoot.innerHTML;
-  if (!html.includes('id="sel-zone-type"') || !html.includes("Filter (Deadzone / Ausschluss)")) {
+  if (!html.includes('id="sel-zone-type"') || !html.includes("Filter (Deadzone / Exclusion)")) {
     throw new Error("Expected #sel-zone-type Deadzone selector in LD2450 panel");
   }
   await el5._selectOption("select.living_radar_zone_type", "Filter");
@@ -814,7 +814,7 @@ async function runCardTests() {
   if (exEl._simpleOrder.includes("binary_sensor.bewegungsmelder_bad_occupancy") || exEl._selected !== null) {
     throw new Error("Expected _ignoreEntity() to remove sensor and return to overview");
   }
-  if (!exEl.shadowRoot.innerHTML.includes('id="btn-restore-ignored"') || !exEl.shadowRoot.innerHTML.includes("Ignorierte (1)")) {
+  if (!exEl.shadowRoot.innerHTML.includes('id="btn-restore-ignored"') || !exEl.shadowRoot.innerHTML.includes("Ignored (1)")) {
     throw new Error("Expected restore ignored button with count 1");
   }
   exEl._restoreIgnoredEntities();
@@ -827,15 +827,15 @@ async function runCardTests() {
   const cntEl = new Cls();
   cntEl.setConfig({ type: "custom:presence-zone-studio-card", title: "CountTest" });
   cntEl.hass = makeHass();
-  if (!cntEl.shadowRoot.innerHTML.includes("Aktiv: 1 / 5")) {
-    throw new Error("Expected initial header badge Aktiv: 1 / 5");
+  if (!cntEl.shadowRoot.innerHTML.includes("Active: 1 / 5")) {
+    throw new Error("Expected initial header badge Active: 1 / 5");
   }
   cntEl._simplePrefs["binary_sensor.bewegungsmelder_flur_occupancy"].visible = false;
   cntEl._simplePrefs["binary_sensor.bewegungsmelder_bad_occupancy"].visible = false;
   cntEl._render(true);
   const cntHtml = cntEl.shadowRoot.innerHTML;
-  if (!cntHtml.includes("Aktiv: 0 / 3") || !cntHtml.includes("Alle (5)") || !cntHtml.includes("Aktiv (1)")) {
-    throw new Error("Expected header badge Aktiv: 0 / 3 while sidebar tabs retain Alle (5) and Aktiv (1)");
+  if (!cntHtml.includes("Active: 0 / 3") || !cntHtml.includes("All (5)") || !cntHtml.includes("Active (1)")) {
+    throw new Error("Expected header badge Active: 0 / 3 while sidebar tabs retain All (5) and Active (1)");
   }
   console.log("Assertion 17 (Issue #3: header Active badge counts only map-visible sensors): PASSED");
 
@@ -891,7 +891,7 @@ async function runCardTests() {
       "binary_sensor.bewegungsmelder_bad_occupancy": { state: "on", attributes: { device_class: "occupancy", friendly_name: "Bewegungsmelder Belegung" } },
     },
   };
-  if (dcEl._simpleSensors["binary_sensor.bewegungsmelder_bad_occupancy"].state !== "on" || !dcEl.shadowRoot.innerHTML.includes("Aktiv: 2 / 5")) {
+  if (dcEl._simpleSensors["binary_sensor.bewegungsmelder_bad_occupancy"].state !== "on" || !dcEl.shadowRoot.innerHTML.includes("Active: 2 / 5")) {
     throw new Error("Expected cached hass update to refresh live binary_sensor state");
   }
   dcEl.hass = {
@@ -968,6 +968,46 @@ async function runCardTests() {
     throw new Error("Expected export/import round-trip to preserve sidebarHidden");
   }
   console.log("Assertion 20 (Issue #5: Persist collapsed sidebar state across page reloads): PASSED");
+
+  // 21. Issue #8: i18n EN/DE auto-detection, config language override, & getConfigForm
+  const i18nEl = new Cls();
+  i18nEl.setConfig({ type: "custom:presence-zone-studio-card" });
+  const baseI18nHass = makeHass();
+  i18nEl.hass = baseI18nHass;
+  let i18nHtml = i18nEl.shadowRoot.innerHTML;
+  for (const req of ["Active: 1 / 5", "Live Overview (View mode)", "🏠 Rooms", "All rooms"]) {
+    if (!i18nHtml.includes(req)) throw new Error(`Expected English default fallback to include '${req}'`);
+  }
+  i18nEl.hass = { ...baseI18nHass, language: "de" };
+  i18nHtml = i18nEl.shadowRoot.innerHTML;
+  for (const req of ["Aktiv: 1 / 5", "Live-Übersicht (Ansichtsmodus)", "🏠 Räume", "Alle Räume"]) {
+    if (!i18nHtml.includes(req)) throw new Error(`Expected hass.language='de' to render '${req}'`);
+  }
+  i18nEl.hass = { ...baseI18nHass, locale: { language: "de-DE" } };
+  if (!i18nEl.shadowRoot.innerHTML.includes("Live-Übersicht (Ansichtsmodus)")) {
+    throw new Error("Expected hass.locale.language='de-DE' to render German UI");
+  }
+  i18nEl.hass = { ...baseI18nHass, locale: { language: "en-US" } };
+  if (!i18nEl.shadowRoot.innerHTML.includes("Live Overview (View mode)")) {
+    throw new Error("Expected live switch to hass.locale.language='en-US' to re-render English UI");
+  }
+  i18nEl.setConfig({ type: "custom:presence-zone-studio-card", language: "de" });
+  if (!i18nEl.shadowRoot.innerHTML.includes("Live-Übersicht (Ansichtsmodus)")) {
+    throw new Error("Expected config.language='de' to override hass.locale.language='en-US'");
+  }
+  i18nEl.hass = { ...baseI18nHass, language: "de" };
+  i18nEl.setConfig({ type: "custom:presence-zone-studio-card", language: "en" });
+  if (!i18nEl.shadowRoot.innerHTML.includes("Live Overview (View mode)")) {
+    throw new Error("Expected config.language='en' to override hass.language='de'");
+  }
+  if (!form.schema.some((f) => f.name === "language")) {
+    throw new Error("Expected 'language' field in getConfigForm().schema");
+  }
+  const titleSchema = form.schema.find((f) => f.name === "title");
+  if (form.computeLabel(titleSchema, { language: "en" }) !== "Card title" || form.computeLabel(titleSchema, { language: "de" }) !== "Kartentitel") {
+    throw new Error("Expected getConfigForm().computeLabel to return EN/DE labels");
+  }
+  console.log("Assertion 21 (Issue #8: i18n EN/DE auto-detection, config override, & getConfigForm): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });

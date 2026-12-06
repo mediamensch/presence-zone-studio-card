@@ -24,10 +24,10 @@ Interactive Lovelace custom card for Home Assistant to visualize **all presence 
 - **Live Targets & Zones in Overview:** Displays active targets (`T1`–`T3` with pulse ring) and zone occupancy in both the read-only overview and edit mode.
 - **Direct Floorplan Editing:** Drag and rotate sensor pins, mirror the X-axis, adjust beams/circles, and move or corner-resize zones directly on the floorplan.
 - **Automatic HA Entity Renaming on Save:** Writes changed zone coordinates sequentially to zone radar devices and optionally renames all 3 counter entities per zone (`All`, `Moving`, `Still Target Count`) in Home Assistant to match the GUI zone name.
-- **Map Visibility Control:** Show or hide any sensor or radar on the map using the per-entity `Karte` visibility checkbox.
+- **Map Visibility Control:** Show or hide any sensor or radar on the map using the per-entity `Map` / `Karte` visibility checkbox.
 - **Beam Range ↔ Hardware Range Sync:** For sensors exposing their own range entity (e.g., `max_distance`, `detection_distance`, `range`), the beam range slider stays synchronized with the device in Home Assistant.
 - **Deadzones & Device Controls:** Zone radars with `zone_type` (e.g., LD2450 `Disabled` / `Detection` / `Filter`) can be switched directly to deadzone/exclusion mode; for simple sensors (e.g., **LinknLink eMotion Air**), all associated `switch`, `select`, `number`, and `button` entities appear right inside the edit panel.
-- **Mobile Optimization & Export/Import:** Automatic portrait rotation on narrow screens plus JSON export/import for all local placements.
+- **Multi-Language (EN/DE) & Mobile Optimization:** Automatically follows your Home Assistant language (`en` / `de`, with optional `language` override and English fallback), plus automatic portrait rotation on narrow screens and JSON export/import for all local placements.
 
 ---
 
@@ -83,7 +83,8 @@ room_names:
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `title` | `string` | `"Präsenz & Zonen"` | Card title shown in the header |
+| `title` | `string` | `"Presence & Zones"` | Card title shown in the header |
+| `language` | `string` | `"auto"` | UI language override (`"auto"`, `"en"`, or `"de"`); defaults to Home Assistant language with English fallback |
 | `map_entity` | `string` | Auto | Entity ID of the calibrated map (`image.*` or `camera.*`) |
 | `background_image` | `string` | – | Optional custom floorplan image (e.g., `/local/floorplan.jpg`) |
 | `background_rect` | `object` | – | Position/size `{ x, y, w, h }` in the map coordinate system |
