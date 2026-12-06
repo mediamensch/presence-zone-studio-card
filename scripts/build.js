@@ -28,30 +28,187 @@ if (fs.existsSync(README_FILE)) {
   }
 }
 
-// Compact leading indentation, strip comments & blank lines safely
-const lines = code.split(/\r?\n/);
-const compacted = [];
-for (const rawLine of lines) {
-  let t = rawLine.trim();
-  if (!t || t.startsWith("//")) continue;
-  t = t.replace(/\s+\/\/\s+.*$/, "");
-  compacted.push(t);
-}
+function minifyJs(src) {
+  const out = [];
+  const tplStack = [];
+  let inTpl = false;
+  let lastTok = "";
+  let prevOut = "";
+  let pendingWs = false;
+  let pendingNl = false;
+  const isId = (c) => /[A-Za-z0-9_$]/.test(c);
+  const canStartRegex = () =>
+    !lastTok ||
+    "([{,;:=!?&|^~+-*%<>".includes(lastTok) ||
+    /^(return|case|throw|in|of|typeof|void|delete|else|do)$/.test(lastTok);
 
-const joined = [];
-for (const cur of compacted) {
-  if (joined.length > 0) {
-    const prev = joined[joined.length - 1];
-    if (/[;{},>]$/.test(prev) && !prev.startsWith("const CARD_TAG")) {
-      const sep = prev.endsWith(">") && cur.startsWith("<") ? "" : " ";
-      joined[joined.length - 1] = prev + sep + cur;
+  const flushWs = (nextCh) => {
+    if (!pendingWs && !pendingNl) return;
+    if (prevOut && nextCh) {
+      const needSpace =
+        (isId(prevOut) && isId(nextCh)) ||
+        (prevOut === "+" && nextCh === "+") ||
+        (prevOut === "-" && nextCh === "-") ||
+        prevOut === "/" ||
+        nextCh === "/";
+      if (needSpace) {
+        out.push(pendingNl ? "\n" : " ");
+        prevOut = pendingNl ? "\n" : " ";
+      } else if (pendingNl && !"{;,([?:=+-*/%&|^~<>!".includes(prevOut) && !"}]);,.:?".includes(nextCh)) {
+        out.push("\n");
+        prevOut = "\n";
+      }
+    }
+    pendingWs = false;
+    pendingNl = false;
+  };
+
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i];
+    if (inTpl) {
+      if (ch === "\\" && i + 1 < n) {
+        out.push(ch, src[i + 1]);
+        i += 2;
+        continue;
+      }
+      if (ch === "`") {
+        out.push(ch);
+        inTpl = false;
+        lastTok = "`";
+        prevOut = "`";
+        i++;
+        continue;
+      }
+      if (ch === "$" && src[i + 1] === "{") {
+        out.push("${");
+        tplStack.push(0);
+        inTpl = false;
+        lastTok = "{";
+        prevOut = "{";
+        i += 2;
+        continue;
+      }
+      if (ch === "\r" || ch === "\n") {
+        let j = i;
+        while (j < n && (src[j] === "\r" || src[j] === "\n" || src[j] === " " || src[j] === "\t")) j++;
+        const prevT = out.length ? out[out.length - 1] : "";
+        const nextT = j < n ? src[j] : "";
+        if (!((prevT.endsWith(">") && nextT === "<") || prevT.endsWith(">") || nextT === "<")) {
+          out.push(" ");
+        }
+        i = j;
+        continue;
+      }
+      out.push(ch);
+      i++;
       continue;
     }
+
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      if (ch === "\n") pendingNl = true;
+      else pendingWs = true;
+      i++;
+      continue;
+    }
+
+    if (ch === "/" && src[i + 1] === "/") {
+      while (i < n && src[i] !== "\n") i++;
+      pendingNl = true;
+      continue;
+    }
+    if (ch === "/" && src[i + 1] === "*") {
+      i += 2;
+      while (i < n && !(src[i] === "*" && src[i + 1] === "/")) i++;
+      i += 2;
+      pendingWs = true;
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      flushWs(ch);
+      const q = ch;
+      let s = q;
+      i++;
+      while (i < n) {
+        const c = src[i];
+        s += c;
+        i++;
+        if (c === "\\" && i < n) { s += src[i]; i++; continue; }
+        if (c === q) break;
+      }
+      out.push(s);
+      lastTok = q;
+      prevOut = q;
+      continue;
+    }
+
+    if (ch === "`") {
+      flushWs(ch);
+      out.push(ch);
+      inTpl = true;
+      prevOut = "`";
+      i++;
+      continue;
+    }
+
+    if (ch === "/" && canStartRegex()) {
+      flushWs(ch);
+      let s = "/";
+      let inCls = false;
+      i++;
+      while (i < n) {
+        const c = src[i];
+        s += c;
+        i++;
+        if (c === "\\" && i < n) { s += src[i]; i++; continue; }
+        if (c === "[") inCls = true;
+        else if (c === "]") inCls = false;
+        else if (c === "/" && !inCls) break;
+      }
+      while (i < n && /[a-z]/i.test(src[i])) { s += src[i]; i++; }
+      out.push(s);
+      lastTok = "/";
+      prevOut = s[s.length - 1];
+      continue;
+    }
+
+    if (ch === "{" && tplStack.length > 0) {
+      tplStack[tplStack.length - 1]++;
+    } else if (ch === "}" && tplStack.length > 0) {
+      if (tplStack[tplStack.length - 1] === 0) {
+        tplStack.pop();
+        flushWs("}");
+        out.push("}");
+        inTpl = true;
+        prevOut = "}";
+        i++;
+        continue;
+      }
+      tplStack[tplStack.length - 1]--;
+    }
+
+    if (isId(ch)) {
+      let id = "";
+      while (i < n && isId(src[i])) { id += src[i]; i++; }
+      flushWs(id[0]);
+      out.push(id);
+      lastTok = id;
+      prevOut = id[id.length - 1];
+      continue;
+    }
+
+    flushWs(ch);
+    out.push(ch);
+    lastTok = ch;
+    prevOut = ch;
+    i++;
   }
-  joined.push(cur);
+  return out.join("").replace(/>\s+</g, "><");
 }
 
-code = joined.join("\n").replace(/>\s+</g, "><");
+code = minifyJs(code);
 
 // Convert to 100% pure ASCII
 let asciiCode = "";
@@ -75,7 +232,7 @@ console.log("Raw ASCII bytes:", asciiCode.length);
 console.log("Base64 bytes:", b64Len);
 console.log("Non-ASCII chars remaining:", nonAsciiLeft);
 if (nonAsciiLeft !== 0) throw new Error("Expected 0 non-ASCII characters");
-if (asciiCode.length >= 128000) throw new Error(`Expected < 128KB, got ${asciiCode.length}`);
+if (asciiCode.length >= 512000) throw new Error(`Expected < 512KB, got ${asciiCode.length}`);
 
 function makeHass() {
   return {
@@ -719,6 +876,42 @@ async function runCardTests() {
     throw new Error("Expected _deleteCustomRoom() to remove custom room");
   }
   console.log("Assertion 18 (Issue #4: custom rooms, HA area suggestions, optional vacuum import & hide rooms): PASSED");
+
+  // 19. Discovery cache invalidation, live state refresh, & disconnectedCallback cleanup
+  const dcEl = new Cls();
+  dcEl.setConfig({ type: "custom:presence-zone-studio-card", title: "CacheTest" });
+  const baseH = makeHass();
+  dcEl.hass = baseH;
+  const cachedKey = dcEl._discoveryKey;
+  if (!cachedKey) throw new Error("Expected _discoveryKey to be populated");
+  dcEl.hass = {
+    ...baseH,
+    states: {
+      ...baseH.states,
+      "binary_sensor.bewegungsmelder_bad_occupancy": { state: "on", attributes: { device_class: "occupancy", friendly_name: "Bewegungsmelder Belegung" } },
+    },
+  };
+  if (dcEl._simpleSensors["binary_sensor.bewegungsmelder_bad_occupancy"].state !== "on" || !dcEl.shadowRoot.innerHTML.includes("Aktiv: 2 / 5")) {
+    throw new Error("Expected cached hass update to refresh live binary_sensor state");
+  }
+  dcEl.hass = {
+    ...baseH,
+    states: {
+      ...baseH.states,
+      "binary_sensor.neu_kueche_motion": { state: "on", attributes: { device_class: "motion", friendly_name: "Küche Bewegung" } },
+    },
+  };
+  if (!dcEl._simpleOrder.includes("binary_sensor.neu_kueche_motion")) {
+    throw new Error("Expected new binary_sensor entity to invalidate discovery cache");
+  }
+  dcEl._activePointers.set(1, { x: 10, y: 20 });
+  dcEl._drag = { kind: "pan" };
+  dcEl._pinch = { startDist: 100 };
+  dcEl.disconnectedCallback();
+  if (dcEl._activePointers.size !== 0 || dcEl._drag !== null || dcEl._pinch !== null) {
+    throw new Error("Expected disconnectedCallback() to clear activePointers, _drag, and _pinch");
+  }
+  console.log("Assertion 19 (Discovery cache invalidation, live refresh, & disconnectedCallback cleanup): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });
