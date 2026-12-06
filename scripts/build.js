@@ -912,6 +912,62 @@ async function runCardTests() {
     throw new Error("Expected disconnectedCallback() to clear activePointers, _drag, and _pinch");
   }
   console.log("Assertion 19 (Discovery cache invalidation, live refresh, & disconnectedCallback cleanup): PASSED");
+
+  // 20. Issue #5: Persist collapsed sidebar state across page reloads
+  const store20 = {};
+  global.localStorage = {
+    get length() { return Object.keys(store20).length; },
+    key(i) { return Object.keys(store20)[i] ?? null; },
+    getItem(k) { return Object.prototype.hasOwnProperty.call(store20, k) ? store20[k] : null; },
+    setItem(k, v) { store20[k] = String(v); },
+  };
+  const sb20a = new Cls();
+  sb20a.setConfig({ type: "custom:presence-zone-studio-card", title: "PersistTest" });
+  sb20a.hass = makeHass();
+  if (sb20a.shadowRoot.innerHTML.includes('class="layout no-sidebar"')) {
+    throw new Error("Expected sidebar to be visible initially when hide_sidebar is unset");
+  }
+  sb20a._toggleSidebar();
+  if (!sb20a.shadowRoot.innerHTML.includes('class="layout no-sidebar"') || sb20a._globalPrefs.sidebarHidden !== true) {
+    throw new Error("Expected _toggleSidebar() to collapse sidebar and persist sidebarHidden: true");
+  }
+  // Simulate page reload with default config
+  const sb20b = new Cls();
+  sb20b.setConfig({ type: "custom:presence-zone-studio-card", title: "PersistTest" });
+  sb20b.hass = makeHass();
+  if (!sb20b.shadowRoot.innerHTML.includes('class="layout no-sidebar"') || sb20b.shadowRoot.innerHTML.includes('<div class="sidebar">')) {
+    throw new Error("Expected collapsed sidebar state to persist across reload");
+  }
+  // Toggle back to expanded on a card configured with hide_sidebar: true and reload
+  const sb20c = new Cls();
+  sb20c.setConfig({ type: "custom:presence-zone-studio-card", title: "PersistTest", hide_sidebar: true });
+  sb20c.hass = makeHass();
+  sb20c._toggleSidebar();
+  if (sb20c._globalPrefs.sidebarHidden !== false || sb20c.shadowRoot.innerHTML.includes('class="layout no-sidebar"')) {
+    throw new Error("Expected _toggleSidebar() to persist sidebarHidden: false over hide_sidebar: true");
+  }
+  const sb20d = new Cls();
+  sb20d.setConfig({ type: "custom:presence-zone-studio-card", title: "PersistTest", hide_sidebar: true });
+  sb20d.hass = makeHass();
+  if (sb20d.shadowRoot.innerHTML.includes('class="layout no-sidebar"') || !sb20d.shadowRoot.innerHTML.includes('<div class="sidebar">')) {
+    throw new Error("Expected expanded sidebar state to persist across reload even with hide_sidebar: true");
+  }
+  // Explicit change to hide_sidebar in editor resets persisted override
+  sb20d.setConfig({ type: "custom:presence-zone-studio-card", title: "PersistTest", hide_sidebar: false });
+  sb20d.setConfig({ type: "custom:presence-zone-studio-card", title: "PersistTest", hide_sidebar: true });
+  if (!sb20d.shadowRoot.innerHTML.includes('class="layout no-sidebar"') || sb20d._globalPrefs.sidebarHidden !== null) {
+    throw new Error("Expected explicit hide_sidebar change to override persisted toggle and reset sidebarHidden to null");
+  }
+  // Export/import round-trip preserves sidebarHidden
+  sb20d._toggleSidebar(); // sets sidebarHidden: false
+  const exported20 = sb20d._exportSettingsJson();
+  const sb20e = new Cls();
+  sb20e.setConfig({ type: "custom:presence-zone-studio-card", title: "ImportTest", hide_sidebar: true });
+  sb20e.hass = makeHass();
+  if (!sb20e._importSettingsJson(exported20) || sb20e._globalPrefs.sidebarHidden !== false || sb20e._sidebarHidden !== false) {
+    throw new Error("Expected export/import round-trip to preserve sidebarHidden");
+  }
+  console.log("Assertion 20 (Issue #5: Persist collapsed sidebar state across page reloads): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });

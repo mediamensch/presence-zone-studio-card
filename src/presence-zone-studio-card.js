@@ -287,9 +287,15 @@ class PresenceZoneStudioCard extends HTMLElement {
       const prevHide = Boolean(this._config?.hide_sidebar);
       this._config = config || {};
       const nextHide = Boolean(this._config.hide_sidebar);
-      if (!this._configInitialized || prevHide !== nextHide) {
-        this._sidebarHidden = nextHide;
+      if (!this._configInitialized) {
+        this._sidebarHidden = typeof this._globalPrefs.sidebarHidden === "boolean"
+          ? this._globalPrefs.sidebarHidden
+          : nextHide;
         this._configInitialized = true;
+      } else if (prevHide !== nextHide) {
+        this._sidebarHidden = nextHide;
+        this._globalPrefs.sidebarHidden = null;
+        this._saveGlobalPrefs();
       }
       if (this._hass) {
         this._discoveryKey = "";
@@ -565,6 +571,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       mapEntityId: p.mapEntityId || "",
       ignoredEntities: sa(p.ignoredEntities),
       useVacuumRooms: typeof p.useVacuumRooms === "boolean" ? p.useVacuumRooms : null,
+      sidebarHidden: typeof p.sidebarHidden === "boolean" ? p.sidebarHidden : null,
       hiddenRooms: sa(p.hiddenRooms),
       customRooms: Array.isArray(p.customRooms) ? p.customRooms.filter(ok).map((r) => ({ id: r.id, name: r.name, areaId: typeof r.areaId === "string" ? r.areaId : "", minX: Math.min(r.minX, r.maxX), minY: Math.min(r.minY, r.maxY), maxX: Math.max(r.minX, r.maxX), maxY: Math.max(r.minY, r.maxY) })) : [],
     };
@@ -644,6 +651,10 @@ class PresenceZoneStudioCard extends HTMLElement {
         this._globalPrefs.ignoredEntities = g.ignoredEntities.filter((v) => isStr(v) && v.trim()).slice(0, 200);
       }
       if (isBool(g.useVacuumRooms) || g.useVacuumRooms === null) this._globalPrefs.useVacuumRooms = g.useVacuumRooms;
+      if (isBool(g.sidebarHidden) || g.sidebarHidden === null) {
+        this._globalPrefs.sidebarHidden = g.sidebarHidden;
+        this._sidebarHidden = isBool(g.sidebarHidden) ? g.sidebarHidden : Boolean(this._config?.hide_sidebar);
+      }
       if (Array.isArray(g.hiddenRooms)) {
         this._globalPrefs.hiddenRooms = g.hiddenRooms.filter((v) => isStr(v) && v.trim()).slice(0, 100);
       }
@@ -2467,6 +2478,8 @@ class PresenceZoneStudioCard extends HTMLElement {
 
   _toggleSidebar() {
     this._sidebarHidden = !this._sidebarHidden;
+    this._globalPrefs.sidebarHidden = this._sidebarHidden;
+    this._saveGlobalPrefs();
     this._render(true);
   }
 
