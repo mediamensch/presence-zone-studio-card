@@ -1,5 +1,5 @@
 const CARD_TAG = "presence-zone-studio-card";
-const CARD_VERSION = "1.1.0";
+const CARD_VERSION = "1.2.0-beta.1";
 const STORAGE_PREFIX = "presence_zone_studio_v1:";
 const SIMPLE_STORAGE_KEY = "presence_zone_studio_simple_v1";
 const GLOBAL_STORAGE_KEY = "presence_zone_studio_global_v1";

@@ -19,9 +19,10 @@ if (pkg.version !== cardVersion) {
 const README_FILE = path.join(__dirname, "..", "README.md");
 if (fs.existsSync(README_FILE)) {
   const readmeOrig = fs.readFileSync(README_FILE, "utf8");
+  const badgeVersion = cardVersion.replace(/-/g, "--");
   const readmeNext = readmeOrig.replace(
-    /badge\/release-v[0-9]+\.[0-9]+\.[0-9]+-blue/g,
-    `badge/release-v${cardVersion}-blue`
+    /badge\/release-v[0-9]+\.[0-9]+\.[0-9]+(?:--?[0-9A-Za-z.-]+)?-blue/g,
+    `badge/release-v${badgeVersion}-blue`
   );
   if (readmeNext !== readmeOrig) {
     fs.writeFileSync(README_FILE, readmeNext, "utf8");

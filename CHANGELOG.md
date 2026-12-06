@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.0-beta.1] - 2026-12-06
+
+### Added
+- **Home Assistant Cross-Device Sync (#7):** Automatically synchronize sensor placements, zones, custom rooms, exclusions, calibration, and sidebar state across devices via Home Assistant user data (`frontend/set_user_data` / `frontend/subscribe_user_data`), including `sync_storage` (`ha_user` / `local`) and `storage_key` options, live sync status, manual **Sync now** button, and offline `localStorage` fallback.
+- **Standalone Floorplan Mode & 2-Point Calibration (#6):** Use custom floorplan images (`background_image`) without requiring a vacuum map entity, with automatic aspect-ratio detection, interactive 2-point distance calibration on the floorplan, and optional `floorplan_width_m` quick calibration.
+- **English & German UI Translations (#8):** Full `en` (default fallback) and `de` internationalization for all card UI strings, status messages, and `getConfigForm()` labels, controlled automatically via Home Assistant language or the `language` config option.
+- **Persistent Collapsed Sidebar State (#5):** Remember the collapsed/expanded state of the right-hand Live Overview sidebar across page reloads.
+- **ESPHome LD2450 Documentation:** Added a tested ESPHome LD2450 YAML configuration example to `README.md`.
+
+### Changed
+- **Architecture & Performance Refactoring:** Introduced an `O(E)` entity discovery cache, proper `disconnectedCallback` lifecycle cleanup, and modular renderer helpers.
+- **Build Tooling:** Raised the build bundle sanity limit from `128 KB` to `512 KB` and added SemVer pre-release support for the `README.md` release badge.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added

@@ -4,7 +4,7 @@
 
 # Presence & Zone Studio Card
 
-[![GitHub Release](https://img.shields.io/badge/release-v1.1.0-blue?style=flat-square)](https://github.com/mediamensch/presence-zone-studio-card/releases)
+[![GitHub Release](https://img.shields.io/badge/release-v1.2.0--beta.1-blue?style=flat-square)](https://github.com/mediamensch/presence-zone-studio-card/releases)
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg?style=flat-square)](https://github.com/hacs/integration)
 [![Validate Build & HACS](https://img.shields.io/github/actions/workflow/status/mediamensch/presence-zone-studio-card/validate.yml?branch=main&style=flat-square&label=CI%20%26%20HACS)](https://github.com/mediamensch/presence-zone-studio-card/actions/workflows/validate.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](./LICENSE)
@@ -27,6 +27,8 @@ Interactive Lovelace custom card for Home Assistant to visualize **all presence 
 - **Map Visibility Control:** Show or hide any sensor or radar on the map using the per-entity `Map` / `Karte` visibility checkbox.
 - **Beam Range ↔ Hardware Range Sync:** For sensors exposing their own range entity (e.g., `max_distance`, `detection_distance`, `range`), the beam range slider stays synchronized with the device in Home Assistant.
 - **Deadzones & Device Controls:** Zone radars with `zone_type` (e.g., LD2450 `Disabled` / `Detection` / `Filter`) can be switched directly to deadzone/exclusion mode; for simple sensors (e.g., **LinknLink eMotion Air**), all associated `switch`, `select`, `number`, and `button` entities appear right inside the edit panel.
+- **Standalone Floorplan Mode & 2-Point Calibration:** Use custom floorplan images without a vacuum map entity, calibrated via interactive 2-point distance calibration or `floorplan_width_m`.
+- **Home Assistant Cross-Device Sync:** Sync floorplan placements, rooms, exclusions, and sidebar state across browsers and mobile apps via Home Assistant user storage (`sync_storage: ha_user`).
 - **Multi-Language (EN/DE) & Mobile Optimization:** Automatically follows your Home Assistant language (`en` / `de`, with optional `language` override and English fallback), plus automatic portrait rotation on narrow screens and JSON export/import for all local placements.
 
 ---
@@ -87,6 +89,7 @@ room_names:
 | `language` | `string` | `"auto"` | UI language override (`"auto"`, `"en"`, or `"de"`); defaults to Home Assistant language with English fallback |
 | `map_entity` | `string` | Auto | Entity ID of the calibrated map (`image.*` or `camera.*`) |
 | `background_image` | `string` | – | Optional custom floorplan image (e.g., `/local/floorplan.jpg`) |
+| `floorplan_width_m` | `number` | – | Optional floorplan width in meters for quick standalone calibration (used when no vacuum map is configured) |
 | `background_rect` | `object` | – | Position/size `{ x, y, w, h }` in the map coordinate system |
 | `background_bg` | `string` | `"#f4f1ee"` | Background fill color behind the custom floorplan |
 | `background_opacity` | `number` | `0.92` | Overlay opacity (`0.2` to `1.0`) |
@@ -95,6 +98,8 @@ room_names:
 | `exclude_entities` | `string[]` | `[]` | List of sensor entity IDs (e.g., helpers/groups) to exclude from auto-discovery and overview |
 | `import_vacuum_rooms` | `boolean` | `true` | Automatically import rooms from a calibrated vacuum map entity (can also be toggled in the Room Manager UI) |
 | `room_names` | `object` | – | Optional mapping from room IDs to display names (`{ "1": "Living Room" }`) |
+| `sync_storage` | `string` | `"ha_user"` | Configuration sync mode: `"ha_user"` (sync across devices via Home Assistant) or `"local"` (browser `localStorage` only) |
+| `storage_key` | `string` | – | Optional custom profile key for grouping/separating synced configurations across cards |
 
 ---
 
