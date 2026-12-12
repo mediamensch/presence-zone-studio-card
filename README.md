@@ -116,6 +116,7 @@ Maintain your actual room/area names (e.g., *Kitchen*, *Desk*, *Sofa*) directly 
 <summary>Tested ESPHome LD2450 YAML configuration (adjust <code>tx_pin</code> / <code>rx_pin</code> to your ESP board)</summary>
 
 ```yaml
+# Note: On ESP8266 using hardware UART0 (GPIO1/GPIO3), disable serial logging (logger: baud_rate: 0)
 uart:
   id: uart_ld2450
   tx_pin: GPIO1
@@ -125,8 +126,9 @@ uart:
   stop_bits: 1
 
 ld2450:
-  uart_id: uart_ld2450
   id: ld2450_radar
+  uart_id: uart_ld2450
+  link_timeout: 5s
 
 binary_sensor:
   - platform: ld2450
@@ -137,53 +139,48 @@ binary_sensor:
       name: Moving Target
     has_still_target:
       name: Still Target
-
-select:
-  - platform: ld2450
-    ld2450_id: ld2450_radar
-    zone_type:
-      name: Zone Type
-
-switch:
-  - platform: ld2450
-    ld2450_id: ld2450_radar
-    bluetooth:
-      name: Bluetooth
-    multi_target:
-      name: Multi Target Tracking
+    connected:
+      name: Radar Link
+      entity_category: diagnostic
 
 number:
   - platform: ld2450
     ld2450_id: ld2450_radar
     presence_timeout:
       name: Timeout
+      entity_category: config
     zone_1:
-      x1:
-        name: Zone-1 X1
-      y1:
-        name: Zone-1 Y1
-      x2:
-        name: Zone-1 X2
-      y2:
-        name: Zone-1 Y2
+      x1: { name: Zone-1 X1, entity_category: config }
+      y1: { name: Zone-1 Y1, entity_category: config }
+      x2: { name: Zone-1 X2, entity_category: config }
+      y2: { name: Zone-1 Y2, entity_category: config }
     zone_2:
-      x1:
-        name: Zone-2 X1
-      y1:
-        name: Zone-2 Y1
-      x2:
-        name: Zone-2 X2
-      y2:
-        name: Zone-2 Y2
+      x1: { name: Zone-2 X1, entity_category: config }
+      y1: { name: Zone-2 Y1, entity_category: config }
+      x2: { name: Zone-2 X2, entity_category: config }
+      y2: { name: Zone-2 Y2, entity_category: config }
     zone_3:
-      x1:
-        name: Zone-3 X1
-      y1:
-        name: Zone-3 Y1
-      x2:
-        name: Zone-3 X2
-      y2:
-        name: Zone-3 Y2
+      x1: { name: Zone-3 X1, entity_category: config }
+      y1: { name: Zone-3 Y1, entity_category: config }
+      x2: { name: Zone-3 X2, entity_category: config }
+      y2: { name: Zone-3 Y2, entity_category: config }
+
+select:
+  - platform: ld2450
+    ld2450_id: ld2450_radar
+    zone_type:
+      name: Zone Type
+      entity_category: config
+
+switch:
+  - platform: ld2450
+    ld2450_id: ld2450_radar
+    bluetooth:
+      name: Bluetooth
+      entity_category: config
+    multi_target:
+      name: Multi Target Tracking
+      entity_category: config
 
 button:
   - platform: ld2450
@@ -191,9 +188,6 @@ button:
     restart:
       name: LD2450 Restart
       entity_category: config
-  - platform: restart
-    name: ESP Restart
-    entity_category: config
 
 sensor:
   - platform: ld2450
@@ -204,52 +198,59 @@ sensor:
       name: Still Target Count
     moving_target_count:
       name: Moving Target Count
+
     target_1:
       x:
         name: Target-1 X
+        filters:
+          - throttle: 500ms
       y:
         name: Target-1 Y
+        filters:
+          - throttle: 500ms
       distance:
         name: Target-1 Distance
+        filters:
+          - throttle: 500ms
     target_2:
       x:
         name: Target-2 X
+        filters:
+          - throttle: 500ms
       y:
         name: Target-2 Y
+        filters:
+          - throttle: 500ms
       distance:
         name: Target-2 Distance
+        filters:
+          - throttle: 500ms
     target_3:
       x:
         name: Target-3 X
+        filters:
+          - throttle: 500ms
       y:
         name: Target-3 Y
+        filters:
+          - throttle: 500ms
       distance:
         name: Target-3 Distance
+        filters:
+          - throttle: 500ms
+
     zone_1:
-      target_count:
-        name: Zone-1 All Target Count
-      still_target_count:
-        name: Zone-1 Still Target Count
-      moving_target_count:
-        name: Zone-1 Moving Target Count
+      target_count: { name: Zone-1 All Target Count }
+      still_target_count: { name: Zone-1 Still Target Count }
+      moving_target_count: { name: Zone-1 Moving Target Count }
     zone_2:
-      target_count:
-        name: Zone-2 All Target Count
-      still_target_count:
-        name: Zone-2 Still Target Count
-      moving_target_count:
-        name: Zone-2 Moving Target Count
+      target_count: { name: Zone-2 All Target Count }
+      still_target_count: { name: Zone-2 Still Target Count }
+      moving_target_count: { name: Zone-2 Moving Target Count }
     zone_3:
-      target_count:
-        name: Zone-3 All Target Count
-      still_target_count:
-        name: Zone-3 Still Target Count
-      moving_target_count:
-        name: Zone-3 Moving Target Count
-  - platform: wifi_signal
-    name: WiFi Signal
-    update_interval: 60s
-    entity_category: diagnostic
+      target_count: { name: Zone-3 All Target Count }
+      still_target_count: { name: Zone-3 Still Target Count }
+      moving_target_count: { name: Zone-3 Moving Target Count }
 ```
 
 </details>
