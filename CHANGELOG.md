@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-12
+
+Stable release promoting all features validated in `v1.2.0-beta.1`:
+
+### Added
+- **Home Assistant Cross-Device Sync (#7):** Automatically synchronize sensor placements, zones, custom rooms, exclusions, calibration, and sidebar state across devices via Home Assistant user data (`frontend/set_user_data` / `frontend/subscribe_user_data`), including `sync_storage` (`ha_user` / `local`) and `storage_key` options, live sync status, manual **Sync now** button, and offline `localStorage` fallback.
+- **Standalone Floorplan Mode & 2-Point Calibration (#6):** Use custom floorplan images (`background_image`) without requiring a vacuum map entity, with automatic aspect-ratio detection, interactive 2-point distance calibration on the floorplan, and optional `floorplan_width_m` quick calibration.
+- **English & German UI Translations (#8):** Full `en` (default fallback) and `de` internationalization for all card UI strings, status messages, and `getConfigForm()` labels, controlled automatically via Home Assistant language or the `language` config option.
+- **Persistent Collapsed Sidebar State (#5):** Remember the collapsed/expanded state of the right-hand Live Overview sidebar across page reloads.
+
+### Changed
+- **ESPHome LD2450 Reference Config:** Streamlined the `README.md` ESPHome LD2450 standard configuration to focus strictly on LD2450-relevant entities with `500ms` target throttling, `link_timeout`, `Radar Link` diagnostics, and `entity_category: config` grouping.
+- **Architecture & Performance:** `O(E)` entity discovery cache, proper `disconnectedCallback` lifecycle cleanup, modular renderers, and raised build bundle sanity limit (`512 KB`).
+
 ## [1.2.0-beta.1] - 2026-12-06
 
 ### Added
