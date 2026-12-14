@@ -1274,6 +1274,149 @@ async function runCardTests() {
   syncEl2.disconnectedCallback();
   localOnlyEl.disconnectedCallback();
   console.log("Assertion 23 (Issue #7: Home Assistant cross-device sync, migration, conflict safety, local mode, & EN/DE i18n): PASSED");
+
+  // 24. Issue #9: Stale LD2450 ghost target filtering, last_updated ranking, presence/count zeroing, discovery & SVG fast-path
+  const ghostHassBase = {
+    entities: {},
+    devices: {},
+    areas: {},
+    states: {
+      "number.ghost_radar_zone_1_x1": { state: "-1500.0", attributes: { min: -4860, max: 4860 } },
+      "number.ghost_radar_zone_1_x2": { state: "0.0", attributes: { min: -4860, max: 4860 } },
+      "number.ghost_radar_zone_1_y1": { state: "500.0", attributes: { min: 0, max: 7560 } },
+      "number.ghost_radar_zone_1_y2": { state: "2500.0", attributes: { min: 0, max: 7560 } },
+      "number.ghost_radar_zone_3_x1": { state: "200.0", attributes: { min: -4860, max: 4860 } },
+      "number.ghost_radar_zone_3_x2": { state: "2200.0", attributes: { min: -4860, max: 4860 } },
+      "number.ghost_radar_zone_3_y1": { state: "500.0", attributes: { min: 0, max: 7560 } },
+      "number.ghost_radar_zone_3_y2": { state: "2500.0", attributes: { min: 0, max: 7560 } },
+      "binary_sensor.ghost_radar_presence": { state: "on", attributes: { device_class: "occupancy", friendly_name: "Ghost Radar Presence" } },
+      "sensor.ghost_radar_presence_target_count": { state: "1.0" },
+      "sensor.ghost_radar_zone_1_all_target_count": { state: "1.0" },
+      "sensor.ghost_radar_zone_3_all_target_count": { state: "0.0" },
+      "sensor.ghost_radar_target_1_x": { state: "-700.0", last_updated: "2026-12-14T10:15:00.000Z" },
+      "sensor.ghost_radar_target_1_y": { state: "1500.0", last_updated: "2026-12-14T10:15:00.000Z" },
+      "sensor.ghost_radar_target_1_distance": { state: "1655.0", last_updated: "2026-12-14T10:15:00.000Z" },
+      "sensor.ghost_radar_target_2_x": { state: "1000.0", last_updated: "2026-12-14T10:00:00.000Z" },
+      "sensor.ghost_radar_target_2_y": { state: "1500.0", last_updated: "2026-12-14T10:00:00.000Z" },
+      "sensor.ghost_radar_target_2_distance": { state: "1803.0", last_updated: "2026-12-14T10:00:00.000Z" },
+      "sensor.ghost_radar_target_3_x": { state: "1500.0", last_updated: "2026-12-14T09:45:00.000Z" },
+      "sensor.ghost_radar_target_3_y": { state: "1800.0", last_updated: "2026-12-14T09:45:00.000Z" },
+      "sensor.ghost_radar_target_3_distance": { state: "unavailable", last_updated: "2026-12-14T10:20:00.000Z" },
+      "image.demo_vacuum_map": makeHass().states["image.demo_vacuum_map"],
+    },
+  };
+
+  const ghostEl = new Cls();
+  ghostEl.setConfig({ type: "custom:presence-zone-studio-card", title: "GhostTest" });
+  ghostEl.hass = ghostHassBase;
+
+  if (ghostEl._sensors["ghost_radar"]?.targetCountEntityId !== "sensor.ghost_radar_presence_target_count") {
+    throw new Error("Expected _discoverSensors to track targetCountEntityId");
+  }
+  const active1 = ghostEl._getActiveTargets("ghost_radar", false);
+  if (active1.length !== 1 || active1[0].id !== 1) {
+    throw new Error(`Expected only active T1 when count=1, got ${JSON.stringify(active1)}`);
+  }
+  const ghostHtml1 = ghostEl.shadowRoot.innerHTML;
+  if (!ghostHtml1.includes('id="target-ghost_radar-1"') || ghostHtml1.includes('id="target-ghost_radar-2"') || ghostHtml1.includes('id="target-ghost_radar-3"')) {
+    throw new Error("Expected stale T2 and T3 ghost targets to be hidden on SVG");
+  }
+  if (ghostHtml1.includes('Zone 3 ●')) {
+    throw new Error("Stale ghost targets in Zone 3 must NOT falsely highlight Zone 3");
+  }
+
+  // Slot 2 stays active via newer distance last_updated while T3 has newer 'unavailable' distance (must ignore invalid distance timestamp)
+  ghostEl.hass = {
+    ...ghostHassBase,
+    states: {
+      ...ghostHassBase.states,
+      "sensor.ghost_radar_presence_target_count": { state: "2.0" },
+      "sensor.ghost_radar_target_2_distance": { state: "1810.0", last_updated: "2026-12-14T10:16:00.000Z" },
+    },
+  };
+  const active2 = ghostEl._getActiveTargets("ghost_radar", false);
+  if (active2.length !== 2 || active2[0].id !== 1 || active2[1].id !== 2) {
+    throw new Error(`Expected [T1, T2] when count=2 and T3 distance is unavailable, got ${JSON.stringify(active2)}`);
+  }
+
+  // SVG fast-path updates #floor-svg when ONLY presence_target_count drops from 2 -> 1
+  const ghostMockSvg = { innerHTML: "" };
+  ghostEl.shadowRoot.innerHTML = "GHOST_DOM_INTACT";
+  ghostEl.shadowRoot.querySelector = (sel) => (sel === "#floor-svg" ? ghostMockSvg : null);
+  ghostEl.hass = {
+    ...ghostEl._hass,
+    states: {
+      ...ghostEl._hass.states,
+      "sensor.ghost_radar_presence_target_count": { state: "1.0" },
+    },
+  };
+  if (ghostEl.shadowRoot.innerHTML !== "GHOST_DOM_INTACT" || ghostMockSvg.innerHTML.includes('id="target-ghost_radar-1"') || !ghostMockSvg.innerHTML.includes('id="target-ghost_radar-2"')) {
+    throw new Error("Expected presence_target_count change (2 -> 1) to patch #floor-svg via fast-path and keep newest slot T2");
+  }
+
+  // Target last_updated-only update flips active slot from T2 -> T1 via SVG fast-path
+  ghostEl.hass = {
+    ...ghostEl._hass,
+    states: {
+      ...ghostEl._hass.states,
+      "sensor.ghost_radar_target_1_x": { state: "-700.0", last_updated: "2026-12-14T10:17:00.000Z" },
+    },
+  };
+  if (ghostEl.shadowRoot.innerHTML !== "GHOST_DOM_INTACT" || !ghostMockSvg.innerHTML.includes('id="target-ghost_radar-1"') || ghostMockSvg.innerHTML.includes('id="target-ghost_radar-2"')) {
+    throw new Error("Expected last_updated-only update on T1 to flip SVG fast-path from T2 to T1");
+  }
+
+  // Count = 0 clears targets immediately via SVG fast-path even while binary_sensor.<prefix>_presence stays 'on' (presence_timeout hold)
+  ghostEl.hass = {
+    ...ghostEl._hass,
+    states: {
+      ...ghostEl._hass.states,
+      "sensor.ghost_radar_presence_target_count": { state: "0" },
+    },
+  };
+  if (ghostEl._getActiveTargets("ghost_radar", false).length !== 0 || ghostMockSvg.innerHTML.includes('id="target-ghost_radar-')) {
+    throw new Error("Expected presence_target_count=0 to clear all targets via SVG fast-path even while presence=on");
+  }
+  ghostEl.shadowRoot.querySelector = () => null;
+
+  // binary_sensor.<prefix>_presence = 'off' clears targets even if count is still > 0
+  ghostEl.hass = {
+    ...ghostEl._hass,
+    states: {
+      ...ghostEl._hass.states,
+      "binary_sensor.ghost_radar_presence": { state: "off", attributes: { device_class: "occupancy", friendly_name: "Ghost Radar Presence" } },
+      "sensor.ghost_radar_presence_target_count": { state: "1" },
+    },
+  };
+  if (ghostEl._getActiveTargets("ghost_radar", false).length !== 0) {
+    throw new Error("Expected binary_sensor.<prefix>_presence='off' to return []");
+  }
+
+  // Demo mode stays functional even when presence='off' and count='0'
+  ghostEl._demoMode = true;
+  if (ghostEl._getActiveTargets("ghost_radar", true).length !== 2) {
+    throw new Error("Expected demo mode targets to remain active when presence='off'");
+  }
+  ghostEl._demoMode = false;
+
+  // Discovery cache invalidates if targetCountEntityId appears later even with identical state key count
+  const noCountStates = { ...ghostHassBase.states, "sensor.unrelated_temp": { state: "21" } };
+  delete noCountStates["sensor.ghost_radar_presence_target_count"];
+  const discGhostEl = new Cls();
+  discGhostEl.setConfig({ type: "custom:presence-zone-studio-card", title: "DiscGhost" });
+  discGhostEl.hass = { ...ghostHassBase, states: noCountStates };
+  if (discGhostEl._sensors["ghost_radar"].targetCountEntityId !== null) {
+    throw new Error("Expected targetCountEntityId=null when sensor is absent");
+  }
+  const withCountSameLen = { ...ghostHassBase.states };
+  discGhostEl.hass = { ...ghostHassBase, states: withCountSameLen };
+  if (discGhostEl._sensors["ghost_radar"].targetCountEntityId !== "sensor.ghost_radar_presence_target_count") {
+    throw new Error("Expected _buildDiscoveryKey to invalidate and discover targetCountEntityId even when total entity count is unchanged");
+  }
+
+  ghostEl.disconnectedCallback();
+  discGhostEl.disconnectedCallback();
+  console.log("Assertion 24 (Issue #9: LD2450 ghost target suppression, last_updated ranking, & discovery/fast-path): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });

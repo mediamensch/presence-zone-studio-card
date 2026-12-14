@@ -1,5 +1,5 @@
 const CARD_TAG = "presence-zone-studio-card";
-const CARD_VERSION = "1.2.0";
+const CARD_VERSION = "1.2.1";
 const STORAGE_PREFIX = "presence_zone_studio_v1:";
 const SIMPLE_STORAGE_KEY = "presence_zone_studio_simple_v1";
 const GLOBAL_STORAGE_KEY = "presence_zone_studio_global_v1";
@@ -45,6 +45,22 @@ function niceCounterName(entityId, prefix) {
     .replace(/_all_target_count$/, "")
     .replace(/_target_count$/, "");
   return short.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function resolveTargetCountEntityId(states, prefix) {
+  if (!states) return null;
+  for (const suffix of ["presence_target_count", "target_count", "all_target_count"]) {
+    const eid = `sensor.${prefix}_${suffix}`;
+    if (states[eid]) return eid;
+  }
+  return null;
+}
+
+function getEntityTimestampMs(st) {
+  const raw = st?.last_updated || st?.last_changed;
+  if (!raw) return 0;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : 0;
 }
 
 function normalizeRect(z) {
@@ -782,7 +798,17 @@ class PresenceZoneStudioCard extends HTMLElement {
   _buildDiscoveryKey(hass) {
     const states = hass.states;
     for (const p of this._sensorOrder) {
-      if (!states[`binary_sensor.${p}_presence`] && !this._sensors[p]?.zoneEntityIds?.some((id) => states[id])) return "";
+      const ps = this._sensors[p];
+      const hasPres = Boolean(states[`binary_sensor.${p}_presence`]);
+      if (!hasPres && !ps?.zoneEntityIds?.some((id) => states[id])) return "";
+      if (hasPres !== Boolean(ps?.binaryEntityIds?.includes(`binary_sensor.${p}_presence`))) return "";
+      if (resolveTargetCountEntityId(states, p) !== (ps?.targetCountEntityId || null)) return "";
+      for (let t = 1; t <= 3; t++) {
+        for (const axis of ["x", "y", "distance"]) {
+          const eid = `sensor.${p}_target_${t}_${axis}`;
+          if (Boolean(states[eid]) !== Boolean(ps?.targetEntityIds?.includes(eid))) return "";
+        }
+      }
     }
     for (const eid of this._simpleOrder) {
       if (!states[eid]) return "";
@@ -889,18 +915,26 @@ class PresenceZoneStudioCard extends HTMLElement {
           const cst = hass.states[id];
           uiParts.push(cst ? `${id}:${cst.state}` : `${id}:?`);
         }
+        if (ps.targetCountEntityId) {
+          const tcst = hass.states[ps.targetCountEntityId];
+          targetParts.push(tcst ? `${ps.targetCountEntityId}:${tcst.state}` : `${ps.targetCountEntityId}:?`);
+        }
         for (const id of ps.targetEntityIds) {
           const tst = hass.states[id];
-          targetParts.push(tst ? `${id}:${tst.state}` : `${id}:?`);
+          targetParts.push(tst ? `${id}:${tst.state}:${tst.last_updated || tst.last_changed || ""}` : `${id}:?`);
         }
       }
 
       const selLd = this._getSelectedLdPrefix();
       if (selLd && this._sensors[selLd]) {
         const s = this._sensors[selLd];
+        const zoneCounterIds = Object.values(this._sensorStates[selLd]?.zones || {})
+          .map((z) => z?.counterEntityId)
+          .filter((id) => id && !s.counterEntityIds.includes(id));
         const watchIds = [
           ...s.zoneEntityIds,
           ...s.binaryEntityIds,
+          ...zoneCounterIds,
           s.timeoutEntityId,
           s.bluetoothEntityId,
           s.zoneTypeEntityId,
@@ -1600,6 +1634,7 @@ class PresenceZoneStudioCard extends HTMLElement {
           zoneCounters: {},
           zoneEntityIds: [],
           targetEntityIds: [],
+          targetCountEntityId: null,
           counterEntityIds: [],
           binaryEntityIds: [],
           timeoutEntityId: null,
@@ -1632,6 +1667,7 @@ class PresenceZoneStudioCard extends HTMLElement {
           if (states[eid]) s.targetEntityIds.push(eid);
         }
       }
+      s.targetCountEntityId = resolveTargetCountEntityId(states, prefix);
       const counterRe = new RegExp(`^sensor\\.${prefix}_.+_all_target_count$`);
       for (const eid of Object.keys(states).sort()) {
         if (counterRe.test(eid)) s.counterEntityIds.push(eid);
@@ -2471,18 +2507,41 @@ class PresenceZoneStudioCard extends HTMLElement {
         id: t.id, lx: t.lx, ly: t.ly, moving: t.moving, demo: true,
       }));
     }
-    if (!this._hass) return [];
+    const states = this._hass?.states;
+    if (!states) return [];
+
+    if (states[`binary_sensor.${prefix}_presence`]?.state === "off") return [];
+
+    const tcId = this._sensors[prefix]?.targetCountEntityId || resolveTargetCountEntityId(states, prefix);
+    const tcRaw = tcId ? parseFloat(states[tcId]?.state) : NaN;
+    const count = Number.isFinite(tcRaw) ? Math.round(tcRaw) : NaN;
+    if (Number.isFinite(count) && count <= 0) return [];
+
     const out = [];
     for (let t = 1; t <= 3; t++) {
-      const xs = this._hass.states[`sensor.${prefix}_target_${t}_x`]?.state;
-      const ys = this._hass.states[`sensor.${prefix}_target_${t}_y`]?.state;
-      const x = parseFloat(xs);
-      const y = parseFloat(ys);
+      const xSt = states[`sensor.${prefix}_target_${t}_x`];
+      const ySt = states[`sensor.${prefix}_target_${t}_y`];
+      const dSt = states[`sensor.${prefix}_target_${t}_distance`];
+      const x = parseFloat(xSt?.state);
+      const y = parseFloat(ySt?.state);
       if (Number.isFinite(x) && Number.isFinite(y) && (x !== 0 || y !== 0)) {
-        out.push({ id: t, lx: x, ly: y, moving: true, demo: false });
+        const dNum = parseFloat(dSt?.state);
+        const updatedMs = Math.max(
+          getEntityTimestampMs(xSt),
+          getEntityTimestampMs(ySt),
+          Number.isFinite(dNum) && dNum > 0 ? getEntityTimestampMs(dSt) : 0
+        );
+        out.push({ id: t, lx: x, ly: y, moving: true, demo: false, updatedMs });
       }
     }
-    return out;
+
+    if (Number.isFinite(count) && out.length > count) {
+      out.sort((a, b) => (b.updatedMs - a.updatedMs) || (a.id - b.id));
+      return out.slice(0, count)
+        .sort((a, b) => a.id - b.id)
+        .map(({ id, lx, ly, moving, demo }) => ({ id, lx, ly, moving, demo }));
+    }
+    return out.map(({ id, lx, ly, moving, demo }) => ({ id, lx, ly, moving, demo }));
   }
 
   _pointInZone(lx, ly, z) {

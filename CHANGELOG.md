@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-14
+
+### Fixed
+- **Stale LD2450 Ghost Targets (#9):** Filter `_getActiveTargets()` by `binary_sensor.<prefix>_presence` and `sensor.<prefix>_presence_target_count` (with fallback to `target_count` / `all_target_count`) so inactive radar target slots with retained non-zero X/Y coordinates disappear immediately when targets leave, during `presence_timeout`, or after `ld2450_restart`.
+- **Active Slot Selection (`last_updated`):** When more target slots hold non-zero coordinates than `presence_target_count` reports, rank candidates by newest `last_updated` across `x`, `y`, and valid positive `distance` so scenarios where e.g. slot 2 remains occupied after slot 1 clears stay accurate.
+- **Discovery & Live SVG Fast-Path:** Track `targetCountEntityId`, `binary_sensor.<prefix>_presence`, and target `last_updated` timestamps in `_discoverSensors()`, `_buildDiscoveryKey()`, and `set hass()` so live SVG updates trigger immediately when target counts drop without rebuilding the sidebar DOM.
+
 ## [1.2.0] - 2026-12-12
 
 Stable release promoting all features validated in `v1.2.0-beta.1`:
