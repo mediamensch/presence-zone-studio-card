@@ -1,5 +1,5 @@
 const CARD_TAG = "presence-zone-studio-card";
-const CARD_VERSION = "1.2.2";
+const CARD_VERSION = "1.2.3";
 const STORAGE_PREFIX = "presence_zone_studio_v1:";
 const SIMPLE_STORAGE_KEY = "presence_zone_studio_simple_v1";
 const GLOBAL_STORAGE_KEY = "presence_zone_studio_global_v1";
@@ -128,7 +128,7 @@ const I18N = {
   en: {
     cfg_title: "Card title",
     cfg_language: "Language",
-    cfg_map_entity: "Calibrated map (Entity)",
+    cfg_map_entity: "Map entity (Vacuum / Floorplan)",
     cfg_background_image: "Custom floorplan image (URL)",
     cfg_floorplan_width_m: "Floorplan width (m, optional)",
     cfg_background_bg: "Background color (Hex)",
@@ -156,6 +156,9 @@ const I18N = {
     zoom_out: "Zoom out",
     zoom_reset: "Reset zoom",
     no_map_hint: "No calibrated map — Radar active.",
+    map_uncal_hint: "This map has no automatic calibration data (e.g. standard Roborock integration). Use Calibrate once to set the scale.",
+    map_cfg_missing: "Configured map entity \"{entityId}\" was not found — Radar active.",
+    map_cfg_unavailable: "Configured map entity \"{entityId}\" is unavailable or has no image — Radar active.",
     all_rooms: "All rooms",
     place_banner_pre: "📍 Placing:",
     place_banner_post: "— Tap the spot on the floorplan.",
@@ -304,7 +307,7 @@ const I18N = {
   de: {
     cfg_title: "Kartentitel",
     cfg_language: "Sprache",
-    cfg_map_entity: "Kalibrierte Karte (Entity)",
+    cfg_map_entity: "Karten-Entität (Saugroboter / Grundriss)",
     cfg_background_image: "Eigenes Grundrissbild (URL)",
     cfg_floorplan_width_m: "Grundrissbreite (m, optional)",
     cfg_background_bg: "Hintergrundfarbe (Hex)",
@@ -332,6 +335,9 @@ const I18N = {
     zoom_out: "Herauszoomen",
     zoom_reset: "Zoom zurücksetzen",
     no_map_hint: "Keine kalibrierte Karte — Radar aktiv.",
+    map_uncal_hint: "Diese Karte liefert keine automatischen Kalibrierungsdaten (z. B. Standard-Roborock-Integration). Bitte einmalig mit „Kalibrieren“ den Maßstab festlegen.",
+    map_cfg_missing: "Konfigurierte Karten-Entität „{entityId}“ nicht gefunden — Radar aktiv.",
+    map_cfg_unavailable: "Konfigurierte Karten-Entität „{entityId}“ ist nicht verfügbar oder liefert kein Bild — Radar aktiv.",
     all_rooms: "Alle Räume",
     place_banner_pre: "📍 Platziere:",
     place_banner_post: "— Tippe auf die Stelle im Grundriss.",
@@ -507,17 +513,17 @@ const CARD_STYLES = `<style>
   .card-logo{width:26px;height:26px;flex-shrink:0;display:block;border-radius:7px;}
   .title{font-size:1.08rem;font-weight:700;margin:0;}
   .badge{padding:2px 9px;border-radius:999px;font-size:0.74rem;font-weight:600;}
-  .badge-online{background:rgba(16,185,129,0.18);color:#34d399;border:1px solid rgba(16,185,129,0.4);}
-  .badge-offline{background:rgba(245,158,11,0.16);color:#fbbf24;border:1px solid rgba(245,158,11,0.38);}
-  .badge-dirty{background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.4);}
-  .badge-simple{background:rgba(34,197,94,0.16);color:#4ade80;border:1px solid rgba(34,197,94,0.38);}
+  .badge-online{background:rgba(16,185,129,0.18);color:var(--success-color,#10b981);border:1px solid rgba(16,185,129,0.45);}
+  .badge-offline{background:rgba(245,158,11,0.18);color:var(--warning-color,#d97706);border:1px solid rgba(245,158,11,0.45);}
+  .badge-dirty{background:rgba(2,132,199,0.16);color:var(--info-color,#0284c7);border:1px solid rgba(2,132,199,0.45);}
+  .badge-simple{background:rgba(34,197,94,0.16);color:var(--success-color,#16a34a);border:1px solid rgba(34,197,94,0.45);}
   select,input[type="text"],input[type="number"],input[type="range"]{background:var(--secondary-background-color,rgba(127,127,127,0.14));color:var(--primary-text-color,#f1f5f9);border:1px solid var(--divider-color,rgba(127,127,127,0.28));border-radius:8px;padding:6px 9px;font-size:0.84rem;width:100%;}
   input[type="range"]{padding:0;border:none;background:transparent;}
   button{background:var(--secondary-background-color,rgba(127,127,127,0.14));color:var(--primary-text-color,#e2e8f0);border:1px solid var(--divider-color,rgba(127,127,127,0.28));border-radius:8px;padding:5px 10px;font-size:0.8rem;font-weight:600;cursor:pointer;max-width:100%;}
   button:hover{filter:brightness(1.12);}
   button.active{background:#0284c7;border-color:#38bdf8;color:#ffffff;}
   button.primary{background:#059669;border-color:#10b981;color:#ffffff;}
-  button.warn{background:rgba(239,68,68,0.18);border-color:rgba(239,68,68,0.45);color:#fca5a5;}
+  button.warn{background:rgba(239,68,68,0.15);border-color:rgba(239,68,68,0.5);color:var(--error-color,#dc2626);}
   .layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,1fr);gap:14px;align-items:start;width:100%;min-width:0;}
   .layout.no-sidebar{grid-template-columns:minmax(0,1fr);}
   .canvas-panel{background:var(--ha-card-background,var(--card-background-color,transparent));border:1px solid var(--divider-color,rgba(127,127,127,0.22));border-radius:12px;padding:8px;}
@@ -527,7 +533,8 @@ const CARD_STYLES = `<style>
   .room-btn{padding:4px 9px;font-size:0.75rem;border-radius:999px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;}
   #floor-svg{width:100%;max-width:100%;height:auto;max-height:70vh;display:block;border-radius:8px;touch-action:none;user-select:none;background:var(--primary-background-color,transparent);cursor:grab;}
   #floor-svg.placing{cursor:crosshair;}
-  .place-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;padding:7px 10px;border-radius:9px;background:rgba(2,132,199,0.22);border:1px solid #38bdf8;color:#e0f2fe;font-size:0.8rem;}
+  .place-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;padding:7px 10px;border-radius:9px;background:rgba(2,132,199,0.14);border:1px solid rgba(2,132,199,0.55);color:var(--primary-text-color,#e2e8f0);font-size:0.8rem;}
+  .uncal-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;padding:7px 10px;border-radius:9px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.55);color:var(--primary-text-color,#e2e8f0);font-size:0.8rem;}
   .hint{font-size:0.74rem;color:var(--secondary-text-color,#94a3b8);margin-top:6px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;}
   .sidebar{display:flex;flex-direction:column;gap:10px;}
   .box{background:var(--ha-card-background,var(--card-background-color,transparent));border:1px solid var(--divider-color,rgba(127,127,127,0.22));border-radius:12px;padding:10px;}
@@ -544,9 +551,9 @@ const CARD_STYLES = `<style>
   .field label{font-size:0.74rem;color:var(--secondary-text-color,#94a3b8);font-weight:600;}
   .swatches{display:flex;gap:6px;flex-wrap:wrap;}
   .swatch{width:22px;height:22px;border-radius:50%;border:2px solid transparent;padding:0;}
-  .swatch.active{border-color:#ffffff;transform:scale(1.1);}
-  .toast{margin-bottom:8px;padding:7px 10px;border-radius:8px;font-size:0.82rem;background:rgba(16,185,129,0.18);border:1px solid rgba(16,185,129,0.4);color:#6ee7b7;}
-  .toast.err{background:rgba(245,158,11,0.18);border-color:rgba(245,158,11,0.45);color:#fde68a;}
+  .swatch.active{border-color:var(--primary-text-color,#ffffff);transform:scale(1.1);}
+  .toast{margin-bottom:8px;padding:7px 10px;border-radius:8px;font-size:0.82rem;background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.45);color:var(--primary-text-color,#e2e8f0);}
+  .toast.err{background:rgba(245,158,11,0.16);border-color:rgba(245,158,11,0.5);color:var(--primary-text-color,#e2e8f0);}
   .tr-box{margin-bottom:10px;padding:9px;border-radius:10px;background:var(--secondary-background-color,rgba(127,127,127,0.1));border:1px solid var(--divider-color,rgba(56,189,248,0.35));}
   .tr-ta{width:100%;background:var(--primary-background-color,rgba(0,0,0,0.2));color:var(--primary-text-color,#f1f5f9);border:1px solid var(--divider-color,rgba(127,127,127,0.28));border-radius:8px;padding:6px;font-size:0.72rem;font-family:monospace;resize:vertical;}
   .rf{gap:5px;}
@@ -565,6 +572,12 @@ const CARD_STYLES = `<style>
   .nw{white-space:nowrap;}
   .m7{font-size:0.74rem;color:var(--secondary-text-color,#94a3b8);}
   .vis-lbl{font-size:0.72rem;color:var(--primary-text-color,#cbd5e1);display:flex;align-items:center;gap:3px;cursor:pointer;flex-shrink:0;}
+  @media (min-width: 981px) {
+    .layout:has(.overview-box){align-items:stretch;}
+    .sidebar:has(> .overview-box){position:relative;min-height:380px;}
+    .sidebar:has(> .overview-box) > .overview-box{position:absolute;inset:0;display:flex;flex-direction:column;}
+    .sidebar:has(> .overview-box) .simple-list{flex:1 1 auto;min-height:0;max-height:none;}
+  }
   @media (max-width: 980px) { .layout { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 680px) {
     ha-card{padding:8px;border-radius:10px;}
@@ -597,6 +610,7 @@ class PresenceZoneStudioCard extends HTMLElement {
     this._maps = {};
     this._mapOrder = [];
     this._activeMapId = null;
+    this._mapConfigWarning = null;
     this._imgCache = {};
     this._globalPrefs = this._loadGlobalPrefs();
     this._sensorStates = {};
@@ -820,10 +834,15 @@ class PresenceZoneStudioCard extends HTMLElement {
       const a = states[mid]?.attributes;
       return `${mid}:${a?.entity_picture || ""}:${a?.calibration_points?.length || 0}:${a?.rooms ? Object.keys(a.rooms).length : 0}`;
     }).join(",");
+    const cfgMapId = this._config?.map_entity || "";
+    const cfgMapSt = cfgMapId ? states[cfgMapId] : null;
+    const cfgMapSig = cfgMapId ? `${cfgMapSt?.state || "missing"}:${cfgMapSt?.attributes?.entity_picture || ""}` : "";
     return [
       Object.keys(states).length,
       Object.keys(hass.entities || {}).length,
-      this._config?.map_entity || "",
+      cfgMapId,
+      cfgMapSig,
+      JSON.stringify(this._config?.calibration_points || null),
       this._config?.background_image || "",
       this._hasValidBackgroundRect() ? "1" : "0",
       String(this._config?.floorplan_width_m || ""),
@@ -1040,6 +1059,7 @@ class PresenceZoneStudioCard extends HTMLElement {
     if (!Number.isFinite(raw.distanceMm) || raw.distanceMm <= 0) return null;
     if (!okPt(raw.p1) || !okPt(raw.p2)) return null;
     return {
+      mapId: typeof raw.mapId === "string" ? raw.mapId : "",
       url: typeof raw.url === "string" ? raw.url : "",
       p1: { x: raw.p1.x, y: raw.p1.y },
       p2: { x: raw.p2.x, y: raw.p2.y },
@@ -2037,6 +2057,7 @@ class PresenceZoneStudioCard extends HTMLElement {
 
   _discoverMaps(states) {
     const maps = {};
+    this._mapConfigWarning = null;
     for (const [eid, st] of Object.entries(states)) {
       if (!eid.startsWith("image.") && !eid.startsWith("camera.")) continue;
       const attrs = st.attributes || {};
@@ -2087,6 +2108,49 @@ class PresenceZoneStudioCard extends HTMLElement {
       }
     }
 
+    const cfgMap = typeof this._config?.map_entity === "string" ? this._config.map_entity.trim() : "";
+    if (cfgMap && !maps[cfgMap]) {
+      const st = states[cfgMap];
+      if (!st) {
+        this._mapConfigWarning = { key: "map_cfg_missing", entityId: cfgMap };
+      } else if (st.state === "unavailable" || st.state === "unknown" || !st.attributes?.entity_picture) {
+        this._mapConfigWarning = { key: "map_cfg_unavailable", entityId: cfgMap };
+      } else {
+        const attrs = st.attributes || {};
+        const cfgCal = Array.isArray(this._config?.calibration_points) && this._config.calibration_points.length >= 3
+          ? this._buildCalibration(this._config.calibration_points)
+          : null;
+        const natW = this._imgCache[attrs.entity_picture]?.width || 1000;
+        maps[cfgMap] = {
+          entityId: cfgMap,
+          friendlyName: attrs.friendly_name || cfgMap,
+          pictureUrl: attrs.entity_picture,
+          needsCalibration: !cfgCal,
+          cal: cfgCal || { scalePxPerMm: this._getStandaloneScale(attrs.entity_picture, natW, cfgMap) },
+          rooms: [],
+        };
+      }
+    }
+
+    if (Object.keys(maps).length === 0) {
+      for (const [eid, st] of Object.entries(states)) {
+        if (!eid.startsWith("image.") && !eid.startsWith("camera.")) continue;
+        if (!/roborock|vacuum|map|floorplan|grundriss/i.test(eid)) continue;
+        if (!st || st.state === "unavailable" || st.state === "unknown") continue;
+        const attrs = st.attributes || {};
+        if (!attrs.entity_picture) continue;
+        const natW = this._imgCache[attrs.entity_picture]?.width || 1000;
+        maps[eid] = {
+          entityId: eid,
+          friendlyName: attrs.friendly_name || eid,
+          pictureUrl: attrs.entity_picture,
+          needsCalibration: true,
+          cal: { scalePxPerMm: this._getStandaloneScale(attrs.entity_picture, natW, eid) },
+          rooms: [],
+        };
+      }
+    }
+
     const bgUrl = this._config?.background_image;
     if (isSafeImageUrl(bgUrl) && (Object.keys(maps).length === 0 || !this._hasValidBackgroundRect())) {
       const natW = this._imgCache[bgUrl]?.width || 1000;
@@ -2095,7 +2159,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         friendlyName: this._t("standalone_map_name"),
         pictureUrl: bgUrl,
         isStandalone: true,
-        cal: { scalePxPerMm: this._getStandaloneScale(bgUrl, natW) },
+        cal: { scalePxPerMm: this._getStandaloneScale(bgUrl, natW, STANDALONE_MAP_ID) },
         rooms: [],
       };
     }
@@ -2309,10 +2373,16 @@ class PresenceZoneStudioCard extends HTMLElement {
     return Boolean(r && typeof r.x === "number" && typeof r.y === "number" && typeof r.w === "number" && typeof r.h === "number");
   }
 
-  _getStandaloneScale(url, natW) {
+  _hasManualCalibration(mapId, url) {
     const fc = this._globalPrefs?.floorplanCal;
-    if (fc && Number.isFinite(fc.scalePxPerMm) && fc.scalePxPerMm > 0 && (!fc.url || fc.url === url)) {
-      return fc.scalePxPerMm;
+    if (!fc || !Number.isFinite(fc.scalePxPerMm) || fc.scalePxPerMm <= 0) return false;
+    if (fc.mapId) return fc.mapId === mapId;
+    return !fc.url || fc.url === url;
+  }
+
+  _getStandaloneScale(url, natW, mapId = STANDALONE_MAP_ID) {
+    if (this._hasManualCalibration(mapId, url)) {
+      return this._globalPrefs.floorplanCal.scalePxPerMm;
     }
     const wMeters = Number(this._config?.floorplan_width_m);
     if (Number.isFinite(wMeters) && wMeters > 0 && natW > 0) {
@@ -2452,16 +2522,19 @@ class PresenceZoneStudioCard extends HTMLElement {
     }
 
     const isStandalone = Boolean(map.isStandalone);
+    const needsCal = Boolean(map.needsCalibration);
+    const canCalibrate = isStandalone || needsCal;
     const customBg = this._getCustomBgConfig();
     const imgInfo = this._imgCache[customBg ? customBg.url : map.pictureUrl];
     const natW = imgInfo ? imgInfo.width : 1000;
     const natH = imgInfo ? imgInfo.height : 800;
-    const scalePxPerMm = isStandalone ? this._getStandaloneScale(map.pictureUrl, natW) : map.cal.scalePxPerMm;
+    const scalePxPerMm = canCalibrate ? this._getStandaloneScale(map.pictureUrl, natW, map.entityId) : map.cal.scalePxPerMm;
+    const isUncalibrated = needsCal && !this._hasManualCalibration(map.entityId, map.pictureUrl) && !(Number(this._config?.floorplan_width_m) > 0);
     const getRoomMinY = (r) => (customBg ? Math.max(r.minY, customBg.y) : r.minY);
     const calRooms = map.rooms.length > 0 ? map.rooms : effRooms;
 
     let aptMinX = 0, aptMinY = 0, aptMaxX = natW, aptMaxY = natH;
-    if (!isStandalone && calRooms.length > 0) {
+    if (!isStandalone && !needsCal && calRooms.length > 0) {
       aptMinX = Math.min(...calRooms.map((r) => r.minX));
       aptMinY = Math.min(...calRooms.map(getRoomMinY));
       aptMaxX = Math.max(...calRooms.map((r) => r.maxX));
@@ -2503,6 +2576,8 @@ class PresenceZoneStudioCard extends HTMLElement {
     return {
       mode: "map",
       isStandalone,
+      canCalibrate,
+      isUncalibrated,
       map,
       customBg,
       natW,
@@ -2776,7 +2851,8 @@ class PresenceZoneStudioCard extends HTMLElement {
     }
     const scalePxPerMm = pxDist / distanceMm;
     this._globalPrefs.floorplanCal = {
-      url: this._config?.background_image || "",
+      mapId: this._activeMapId || "",
+      url: this._activeMapId === STANDALONE_MAP_ID ? (this._config?.background_image || "") : "",
       p1: { x: p1.x, y: p1.y },
       p2: { x: p2.x, y: p2.y },
       distanceMm: Math.round(distanceMm),
@@ -3631,17 +3707,24 @@ class PresenceZoneStudioCard extends HTMLElement {
                   <button id="btn-zoom-in" title="${escHtml(this._t("zoom_in"))}">＋</button>
                   <button id="btn-zoom-out" title="${escHtml(this._t("zoom_out"))}">－</button>
                   <button id="btn-zoom-reset" title="${escHtml(this._t("zoom_reset"))}">100%</button>
-                  ${viewCfg.isStandalone ? `<button id="btn-calibrate" class="${this._calMode ? "active" : ""}">${escHtml(this._t("cal_btn"))}</button>` : ""}
+                  ${viewCfg.canCalibrate ? `<button id="btn-calibrate" class="${this._calMode ? "active" : ""}">${escHtml(this._t("cal_btn"))}</button>` : ""}
                   ${this._mapOrder.length > 1 ? `
                     <select id="sel-map" style="flex:1 1 140px;min-width:0;max-width:100%;">${this._mapOrder.map((mid) => `<option value="${escHtml(mid)}" ${mid === this._activeMapId ? "selected" : ""}>${escHtml(this._maps[mid].friendlyName)}</option>`).join("")}</select>
                   ` : ""}
-                ` : `<span style="font-size:0.78rem;color:#94a3b8;">${escHtml(this._t("no_map_hint"))}</span>`}
+                ` : `<span id="map-fallback-hint" style="font-size:0.78rem;color:${this._mapConfigWarning ? "var(--warning-color,#d97706)" : "var(--secondary-text-color,#94a3b8)"};">${escHtml(this._mapConfigWarning ? this._t(this._mapConfigWarning.key, { entityId: this._mapConfigWarning.entityId }) : this._t("no_map_hint"))}</span>`}
               </div>
 
               ${(viewCfg.rooms || []).length > 0 ? `
                 <div class="room-bar">
                   <button class="room-btn ${this._globalPrefs.zoomRoomId === "all" ? "active" : ""}" data-room="all">${escHtml(this._t("all_rooms"))}</button>
                   ${viewCfg.rooms.map((r) => `<button class="room-btn ${this._globalPrefs.zoomRoomId === r.id ? "active" : ""}" data-room="${escHtml(r.id)}">${escHtml(r.name)}</button>`).join("")}
+                </div>
+              ` : ""}
+
+              ${viewCfg.isUncalibrated && !this._calMode && !this._placeMode ? `
+                <div id="uncal-banner" class="uncal-banner">
+                  <span>${escHtml(this._t("map_uncal_hint"))}</span>
+                  <button id="btn-cal-quick" class="active sh0">${escHtml(this._t("cal_btn"))}</button>
                 </div>
               ` : ""}
 
@@ -3898,7 +3981,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         </div>
         <div class="field">
           <label>${escHtml(this._t("export_lbl"))}</label>
-          <textarea id="txt-export" readonly rows="3" class="tr-ta" style="color:#93c5fd;">${escHtml(this._exportSettingsJson())}</textarea>
+          <textarea id="txt-export" readonly rows="3" class="tr-ta">${escHtml(this._exportSettingsJson())}</textarea>
           <div class="rf" style="margin-top:4px;">
             <button id="btn-export-copy" class="primary">${escHtml(this._t("copy_btn"))}</button>
             <button id="btn-export-file">${escHtml(this._t("file_json_btn"))}</button>
@@ -3919,7 +4002,7 @@ class PresenceZoneStudioCard extends HTMLElement {
 
   _renderOverviewSidebar(viewCfg, curMap, visibleSimpleList, totalCount, totalActiveCount) {
     return `
-      <div class="box">
+      <div class="box overview-box">
         <div class="rf mb8" style="justify-content:space-between;">
           <h3 style="margin:0;">${escHtml(this._t("overview_heading"))}</h3>
           <div class="rf">
@@ -4020,6 +4103,11 @@ class PresenceZoneStudioCard extends HTMLElement {
       on("#btn-calibrate", "click", () => {
         this._placeMode = null;
         this._calMode = this._calMode ? null : { p1: null, p2: null, distVal: "", unit: "m" };
+        this._render(true);
+      });
+      on("#btn-cal-quick", "click", () => {
+        this._placeMode = null;
+        this._calMode = { p1: null, p2: null, distVal: "", unit: "m" };
         this._render(true);
       });
       on("#btn-cal-cancel", "click", () => { this._calMode = null; this._render(true); });

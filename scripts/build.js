@@ -1506,6 +1506,126 @@ async function runCardTests() {
     global.localStorage = origLs;
   }
   console.log("Assertion 25 (Issue #10: Persisted map zoom & pan position across reloads + reset + validation): PASSED");
+
+  // 26. Issue #11: Uncalibrated HA Core Roborock map discovery, token-safe calibration, YAML calibration_points, & missing/unavailable hints (EN & DE)
+  const store26 = {};
+  global.localStorage = {
+    get length() { return Object.keys(store26).length; },
+    key(i) { return Object.keys(store26)[i] ?? null; },
+    getItem(k) { return Object.prototype.hasOwnProperty.call(store26, k) ? store26[k] : null; },
+    setItem(k, v) { store26[k] = String(v); },
+  };
+  const coreRoboHass = makeHass();
+  delete coreRoboHass.states["image.demo_vacuum_map"];
+  coreRoboHass.states["image.roborock_s8_downstairs"] = {
+    state: "2026-12-15T12:00:00Z",
+    attributes: {
+      friendly_name: "Roborock S8 Downstairs",
+      entity_picture: "/api/image_proxy/image.roborock_s8_downstairs?token=abc1",
+    },
+  };
+
+  // 26a. Auto-discovery of uncalibrated Core Roborock map + EN/DE uncalibrated hint banner
+  const roboEl = new Cls();
+  roboEl.setConfig({ type: "custom:presence-zone-studio-card", title: "CoreRoborock" });
+  roboEl.hass = coreRoboHass;
+  const roboVc1 = roboEl._getViewConfig();
+  if (roboVc1.mode !== "map" || !roboVc1.canCalibrate || !roboVc1.isUncalibrated || roboEl._activeMapId !== "image.roborock_s8_downstairs") {
+    throw new Error(`Expected uncalibrated Core Roborock map mode, got ${JSON.stringify({ mode: roboVc1.mode, canCalibrate: roboVc1.canCalibrate, isUncalibrated: roboVc1.isUncalibrated, active: roboEl._activeMapId })}`);
+  }
+  const roboHtmlEn = roboEl.shadowRoot.innerHTML;
+  if (!roboHtmlEn.includes('id="uncal-banner"') || !roboHtmlEn.includes('id="btn-calibrate"') || !roboHtmlEn.includes('id="btn-cal-quick"') || !roboHtmlEn.includes("no automatic calibration data")) {
+    throw new Error("Expected EN uncalibrated map banner and Calibrate buttons for Core Roborock map");
+  }
+  roboEl.hass = { ...coreRoboHass, language: "de" };
+  const roboHtmlDe = roboEl.shadowRoot.innerHTML;
+  if (!roboHtmlDe.includes("keine automatischen Kalibrierungsdaten") || !roboHtmlDe.includes("📏 Kalibrieren")) {
+    throw new Error("Expected DE uncalibrated map banner for Core Roborock map");
+  }
+
+  // 26b. Interactive 2-point calibration hides uncal banner and survives rotating HA access_token
+  if (!roboEl._applyFloorplanCalibration({ x: 100, y: 100 }, { x: 500, y: 100 }, "4", "m")) {
+    throw new Error("Expected 2-point calibration on Core Roborock map to succeed");
+  }
+  if (roboEl.shadowRoot.innerHTML.includes('id="uncal-banner"')) {
+    throw new Error("Expected uncal-banner to disappear after manual calibration");
+  }
+  const rotatedHass = {
+    ...coreRoboHass,
+    states: {
+      ...coreRoboHass.states,
+      "image.roborock_s8_downstairs": {
+        state: "2026-12-15T12:05:00Z",
+        attributes: {
+          friendly_name: "Roborock S8 Downstairs",
+          entity_picture: "/api/image_proxy/image.roborock_s8_downstairs?token=xyz999_rotated",
+        },
+      },
+    },
+  };
+  const roboReload = new Cls();
+  roboReload.setConfig({ type: "custom:presence-zone-studio-card", map_entity: "image.roborock_s8_downstairs" });
+  roboReload.hass = rotatedHass;
+  const roboVcRot = roboReload._getViewConfig();
+  if (roboVcRot.isUncalibrated || Math.abs(roboVcRot.scalePxPerMm - 0.1) > 1e-6) {
+    throw new Error(`Expected calibration to survive HA entity_picture token rotation, got isUncalibrated=${roboVcRot.isUncalibrated} scale=${roboVcRot.scalePxPerMm}`);
+  }
+
+  // 26c. Optional manual calibration_points in YAML config calibrates Core Roborock map directly
+  const roboYamlEl = new Cls();
+  roboYamlEl.setConfig({
+    type: "custom:presence-zone-studio-card",
+    map_entity: "image.roborock_s8_downstairs",
+    calibration_points: [
+      { vacuum: { x: 20000, y: 20000 }, map: { x: 100, y: 100 } },
+      { vacuum: { x: 30000, y: 20000 }, map: { x: 600, y: 100 } },
+      { vacuum: { x: 20000, y: 30000 }, map: { x: 100, y: 600 } },
+    ],
+  });
+  roboYamlEl.hass = coreRoboHass;
+  const roboYamlVc = roboYamlEl._getViewConfig();
+  if (roboYamlVc.isUncalibrated || Math.abs(roboYamlVc.scalePxPerMm - 0.05) > 1e-6) {
+    throw new Error(`Expected YAML calibration_points to calibrate map directly (scale=0.05), got scale=${roboYamlVc.scalePxPerMm}`);
+  }
+
+  // 26d. Missing or unavailable configured map_entity displays clear EN & DE warning
+  const noMapHass = makeHass();
+  delete noMapHass.states["image.demo_vacuum_map"];
+  noMapHass.states["image.roborock_offline"] = { state: "unavailable", attributes: { friendly_name: "Offline Map" } };
+  const missEl = new Cls();
+  missEl.setConfig({ type: "custom:presence-zone-studio-card", map_entity: "image.does_not_exist" });
+  missEl.hass = noMapHass;
+  if (!missEl.shadowRoot.innerHTML.includes('id="map-fallback-hint"') || !missEl.shadowRoot.innerHTML.includes("image.does_not_exist") || !missEl.shadowRoot.innerHTML.includes("was not found")) {
+    throw new Error("Expected EN missing map_entity warning in #map-fallback-hint");
+  }
+  missEl.setConfig({ type: "custom:presence-zone-studio-card", map_entity: "image.roborock_offline", language: "de" });
+  if (!missEl.shadowRoot.innerHTML.includes("nicht verfügbar oder liefert kein Bild")) {
+    throw new Error("Expected DE unavailable map_entity warning in #map-fallback-hint");
+  }
+  roboEl.disconnectedCallback();
+  roboReload.disconnectedCallback();
+  roboYamlEl.disconnectedCallback();
+  missEl.disconnectedCallback();
+  console.log("Assertion 26 (Issue #11: Uncalibrated Core Roborock map, token-safe calibration, YAML points, & EN/DE feedback): PASSED");
+
+  // 27. Issues #12 & #13: Light-mode contrast tokens & desktop overview sensor list height matching map panel
+  const uiEl = new Cls();
+  uiEl.setConfig({ type: "custom:presence-zone-studio-card", title: "ContrastAndLayout" });
+  uiEl.hass = makeHass();
+  const uiHtml = uiEl.shadowRoot.innerHTML;
+  for (const badColor of ["color:#e0f2fe", "color:#6ee7b7", "color:#fde68a", "color:#fca5a5", "color:#93c5fd"]) {
+    if (uiHtml.includes(badColor)) {
+      throw new Error(`Found unreadable Light-Mode hardcoded text color '${badColor}' in rendered HTML`);
+    }
+  }
+  if (!uiHtml.includes(".place-banner{") || !uiHtml.includes("color:var(--primary-text-color")) {
+    throw new Error("Expected theme-adaptive var(--primary-text-color) on banners and toasts");
+  }
+  if (!uiHtml.includes('class="box overview-box"') || !uiHtml.includes("@media (min-width: 981px)") || !uiHtml.includes(".layout:has(.overview-box)") || !uiHtml.includes("max-height:none;")) {
+    throw new Error("Expected desktop overview-box layout rules to stretch sensor list to map panel height");
+  }
+  uiEl.disconnectedCallback();
+  console.log("Assertion 27 (Issues #12 & #13: Light-mode contrast & desktop overview sensor list height): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });

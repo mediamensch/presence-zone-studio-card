@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-15
+
+### Added
+- **Uncalibrated Map Entities / HA Core Roborock Support (#11):** Automatically discover and render uncalibrated `image.*` and `camera.*` map entities (including Home Assistant's built-in Core Roborock integration without `calibration_points`), enable the interactive 2-point **Calibrate** tool on them with token-rotation-safe `mapId` persistence, and support optional manual `calibration_points` in card YAML.
+- **Clear Map & Calibration Feedback (EN & DE, #11):** Show a localized banner with a quick **Calibrate** button when an active map lacks automatic calibration data, and display explicit missing/unavailable entity warnings when a configured `map_entity` cannot be loaded.
+- **Full-Height Desktop Sensor List (#13):** Stretch the Live Overview sidebar box on desktop viewports (`> 980px`) to match at least the height of the floorplan map panel while keeping `.simple-list` internally scrollable and preserving compact edit/mobile layouts.
+
+### Fixed
+- **Light Mode Contrast (#12):** Replace hardcoded dark-mode light text colors on `.place-banner`, `.uncal-banner`, `.toast`, `.toast.err`, `#txt-export`, `.badge-*`, `button.warn`, and `.swatch.active` with theme-adaptive Home Assistant CSS variables (`--primary-text-color`, `--success-color`, `--warning-color`, `--info-color`, `--error-color`) for crisp readability in both Light and Dark Mode.
+
 ## [1.2.2] - 2026-12-15
 
 ### Added
