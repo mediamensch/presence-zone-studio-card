@@ -11,7 +11,9 @@
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=mediamensch&repository=presence-zone-studio-card&category=plugin)
 
-Interactive Lovelace custom card for Home Assistant to visualize **all presence and motion sensors** as well as **multi-zone mmWave radar sensors** in 2D on calibrated floorplans (e.g., vacuum maps or custom floorplan images).
+**Design mmWave radar detection zones directly on your Home Assistant floorplan and write them straight back to your sensor hardware — no manual X/Y coordinate math required.**
+
+Interactive Lovelace custom card for Home Assistant to visualize **all presence and motion sensors** as well as **multi-zone mmWave radar sensors** in 2D on calibrated floorplans (such as Roborock / vacuum maps or custom floorplan images).
 
 ## Preview
 
@@ -21,23 +23,79 @@ Interactive Lovelace custom card for Home Assistant to visualize **all presence 
 ### Full-Width Floorplan Mode (Collapsed Sidebar)
 ![Presence & Zone Studio Card – Full-Width Floorplan View](./assets/preview-fullscreen.png)
 
+---
+
+## Getting Started (Step-by-Step)
+
+### 1. Integrate & Calibrate Your Map (Roborock, Vacuum Maps & Custom Floorplans)
+
+You can use a vacuum map from Home Assistant or your own floorplan image:
+
+- **Official Roborock Integration (`image.*`):**
+  The standard Home Assistant Roborock integration exposes a map entity (e.g. `image.roborock_...`) without automatic calibration metadata.
+  1. Open the card's visual editor and select your Roborock entity under **Map entity (Vacuum / Floorplan)** (or set `map_entity` in YAML).
+  2. The card automatically detects that the map has no scale metadata and shows a calibration banner with **📏 Calibrate**.
+  3. Click **📏 Calibrate**, tap **two reference points** on the map whose real-world distance you know (e.g. two corners of a wall or room), enter the distance in **meters** (e.g. `4.5`), and click **Apply**.
+  4. The calculated scale (`px/m`) is saved automatically and synced across all your devices.
+- **Pre-Calibrated Vacuum Maps (`camera.*` / `image.*`):**
+  Map entities that provide `calibration_points` (e.g. *Xiaomi Cloud Map Extractor* or *Valetudo*) are auto-discovered with scale and rooms ready out of the box — no manual calibration needed.
+- **Custom Floorplan Image (Standalone or Overlay):**
+  Set `background_image` (e.g. `/local/floorplan.jpg`) in the card editor. Use **📏 Calibrate** for 2-point calibration (or set `floorplan_width_m` for quick width-based scaling). You can also overlay a clean floorplan image on top of a calibrated vacuum map using `background_rect`.
+
+### 2. Place & Align Your Sensors
+
+1. In the right-hand **Live Overview** sidebar, click **Edit** on any discovered sensor.
+2. Click **📍 Place** and tap the sensor's physical mounting location on the floorplan.
+3. Drag the **blue handle** to rotate the sensor beam so it points in the real viewing direction.
+4. For wall-mounted mmWave radars whose left/right axis appears flipped, toggle **Mirror X**.
+5. *Tip:* Walk into the room and watch the live target dots (`T1`–`T3`). When the live dot matches where you are standing, your sensor position, angle, and map scale are calibrated accurately.
+
+### 3. Create, Edit & Write Zones Directly to Your Sensor
+
+This is the core feature of **Presence & Zone Studio Card** — visually drawing detection or exclusion zones on your floorplan and flashing the exact coordinates straight to your mmWave radar:
+
+1. Click **Edit** on a multi-zone radar sensor (e.g. ESPHome **LD2450**, Everything Presence Lite, Screek 2A, Apollo MTR-1).
+2. Click **Load** to pull any existing zone coordinates from the sensor, or pick a zone (`Zone 1`–`Zone 3`) and click **Default box** to place a starter rectangle in front of the sensor.
+3. **Draw & fine-tune on the map:**
+   - Drag the zone rectangle to move it over a sofa, desk, bed, or doorway.
+   - Drag any of the **four corner handles** to resize it.
+   - The card automatically converts floorplan pixels into exact sensor millimeter coordinates (`x1`, `y1`, `x2`, `y2`) in real time.
+   - Need to test without walking around? Toggle **Demo: ON** to preview simulated target hits inside your zones.
+4. **Name & configure the zone:**
+   - Enter a friendly **Zone name** (e.g. *Desk*, *Sofa*, *Kitchen*) and choose a color.
+   - Want an exclusion/deadzone (e.g. to ignore a ceiling fan or curtain)? Under **Hardware → Zone mode / Deadzone**, switch from **Detection** to **Filter (Deadzone / Exclusion)** — zones switch to a dashed red outline.
+   - Click **Disable zone** to clear an unused zone back to `0`.
+5. **Write to the sensor hardware:**
+   - Click **Save**. The card writes all changed `x1`/`y1`/`x2`/`y2` coordinates **sequentially** to the sensor's Home Assistant `number` entities (keeping ESP8266 devices stable without API/UART overload).
+   - At the same time, Home Assistant automatically renames all 3 counter entities for each zone (`All`, `Moving`, `Still Target Count`) to match your GUI zone name (requires HA admin rights for entity renaming).
+   - If the sensor is temporarily offline, your edits are safely stored as a local draft so you can click **Save** again once it reconnects.
+
+### 4. Configure Standard Presence & Motion Sensors
+
+Every `binary_sensor` with `device_class: occupancy`, `presence`, or `motion` can also be placed on the floorplan:
+- Choose between a directional **Beam** (adjustable field-of-view angle and range) or a 360° **Circle**.
+- If the sensor exposes its own hardware distance entity (e.g. `max_distance`, `detection_distance`, `range`), moving the range slider in the card updates the hardware setting directly (and vice versa).
+- Associated device controls (`switch`, `select`, `number`, `button` — e.g. for **LinknLink eMotion Air**) appear automatically under **Device settings** inside the edit panel.
+
+---
+
 ## Supported Sensors
 
+- **Multi-Zone mmWave Radar Sensors:** Any sensor following the `zone_N_{x1,x2,y1,y2}` pattern (e.g., ESPHome **LD2450**, Everything Presence Lite, Screek 2A, Apollo MTR-1) — full visual zone creation, drag & corner-resize editing, live targets (`T1`–`T3`), deadzone mode, and sequential hardware write-back.
 - **All Presence & Motion Sensors (`binary_sensor`):** Any sensor with `device_class: occupancy`, `presence`, or `motion` (e.g., PIR sensors, Zigbee sensors, Aqara/Tuya detectors, single-zone mmWave sensors) — freely placeable with a directional cone beam or 360° circle, orientation, field-of-view angle, detection range, and map visibility toggle.
-- **Multi-Zone mmWave Radar Sensors:** Any sensor following the `zone_N_{x1,x2,y1,y2}` pattern (e.g., ESPHome **LD2450**, Everything Presence Lite, Screek 2A, Apollo MTR-1) including live targets (`T1`–`T3`), drag & drop zone editing, and sequential hardware synchronization.
 
 ## Features
 
-- **Auto-Discovery:** Automatically detects all matching presence, motion, and multi-zone radar sensors as well as calibrated floorplan maps (`calibration_points`).
+- **Visual Zone Studio & Hardware Sync:** Create, move, and corner-resize radar zones directly on your floorplan and write exact `x1`/`y1`/`x2`/`y2` coordinates sequentially back to the sensor with a single **Save** click.
+- **Automatic HA Entity Renaming:** On save, automatically renames all 3 counter entities per zone (`All`, `Moving`, `Still Target Count`) in Home Assistant to match your chosen zone name.
+- **Roborock, Vacuum Map & Standalone Floorplan Support:** Works with pre-calibrated vacuum maps (`calibration_points`), standard Roborock `image.*` maps (via built-in 2-point **📏 Calibrate** tool), or custom floorplan images (`background_image` + `floorplan_width_m` or 2-point calibration).
+- **Auto-Discovery:** Automatically detects all matching presence, motion, and multi-zone radar sensors as well as calibrated maps.
 - **Live Targets & Zones in Overview:** Displays active targets (`T1`–`T3` with pulse ring) and zone occupancy in both the read-only overview and edit mode.
-- **Direct Floorplan Editing:** Drag and rotate sensor pins, mirror the X-axis, adjust beams/circles, and move or corner-resize zones directly on the floorplan.
-- **Automatic HA Entity Renaming on Save:** Writes changed zone coordinates sequentially to zone radar devices and optionally renames all 3 counter entities per zone (`All`, `Moving`, `Still Target Count`) in Home Assistant to match the GUI zone name.
-- **Map Visibility Control:** Show or hide any sensor or radar on the map using the per-entity `Map` / `Karte` visibility checkbox.
-- **Beam Range ↔ Hardware Range Sync:** For sensors exposing their own range entity (e.g., `max_distance`, `detection_distance`, `range`), the beam range slider stays synchronized with the device in Home Assistant.
-- **Deadzones & Device Controls:** Zone radars with `zone_type` (e.g., LD2450 `Disabled` / `Detection` / `Filter`) can be switched directly to deadzone/exclusion mode; for simple sensors (e.g., **LinknLink eMotion Air**), all associated `switch`, `select`, `number`, and `button` entities appear right inside the edit panel.
-- **Standalone Floorplan Mode & 2-Point Calibration:** Use custom floorplan images without a vacuum map entity, calibrated via interactive 2-point distance calibration or `floorplan_width_m`.
-- **Home Assistant Cross-Device Sync:** Sync floorplan placements, rooms, exclusions, and sidebar state across browsers and mobile apps via Home Assistant user storage (`sync_storage: ha_user`).
-- **Multi-Language (EN/DE) & Mobile Optimization:** Automatically follows your Home Assistant language (`en` / `de`, with optional `language` override and English fallback), plus automatic portrait rotation on narrow screens and JSON export/import for all local placements.
+- **Deadzones & Device Controls:** Switch zone radars with `zone_type` (e.g. LD2450 `Disabled` / `Detection` / `Filter`) directly into deadzone/exclusion mode; manage associated `switch`, `select`, `number`, and `button` controls right inside the card.
+- **Beam Range ↔ Hardware Range Sync:** Keeps the visual beam range slider bidirectionally synchronized with hardware range entities (`max_distance`, `detection_distance`, `range`).
+- **Map Visibility & Room Management:** Toggle individual sensors on/off the map (`Map` / `Karte` checkbox), hide unwanted entities, and organize rooms (imported from vacuum maps or custom HA areas).
+- **Home Assistant Cross-Device Sync & Backup:** Automatically syncs placements, calibration, rooms, and settings across browsers and mobile apps via Home Assistant user storage (`sync_storage: ha_user`), plus JSON copy/file export & import.
+- **Multi-Language (EN/DE) & Mobile Optimization:** Automatically follows your Home Assistant language (`en` / `de`, with optional `language` override and English fallback), plus automatic portrait rotation and pinch-to-zoom on mobile devices.
 
 ---
 
@@ -262,6 +320,16 @@ sensor:
 ```
 
 </details>
+
+---
+
+## Troubleshooting
+
+- **Roborock map appears without scale / radar looks too big or small:** The official Roborock integration exposes `image.*` maps without `calibration_points`. Click **📏 Calibrate** once, pick two points with a known distance in meters, and click **Apply**.
+- **Card changes don't appear after updating via HACS:** Perform a hard refresh (`Ctrl+F5` / `Cmd+Shift+R`) or clear the Home Assistant Companion App frontend cache.
+- **Zone coordinates don't save on ESP8266 / LD2450:** Make sure the sensor is online (green **Zones Online** badge) and that all `zone_N_{x1,y1,x2,y2}` `number` entities are enabled in Home Assistant. The card writes changed coordinates sequentially with a short pause to prevent ESP8266 API/UART overload.
+- **Entity renaming on Save fails:** Automatic renaming of `Zone N All/Moving/Still Target Count` entities requires a Home Assistant user with **Administrator** privileges; coordinate updates still succeed even without admin rights.
+- **Zigbee battery sensor controls show `unknown`:** Sleeping battery-powered Zigbee devices may report `unknown` until they wake up; trigger the sensor once or use the control when awake.
 
 ---
 
