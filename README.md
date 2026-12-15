@@ -13,6 +13,14 @@
 
 Interactive Lovelace custom card for Home Assistant to visualize **all presence and motion sensors** as well as **multi-zone mmWave radar sensors** in 2D on calibrated floorplans (e.g., vacuum maps or custom floorplan images).
 
+## Preview
+
+### Interactive Zone Editor & Live Beams
+![Presence & Zone Studio Card – Zone Editor with Live Beams](./assets/preview-editor.png)
+
+### Full-Width Floorplan Mode (Collapsed Sidebar)
+![Presence & Zone Studio Card – Full-Width Floorplan View](./assets/preview-fullscreen.png)
+
 ## Supported Sensors
 
 - **All Presence & Motion Sensors (`binary_sensor`):** Any sensor with `device_class: occupancy`, `presence`, or `motion` (e.g., PIR sensors, Zigbee sensors, Aqara/Tuya detectors, single-zone mmWave sensors) — freely placeable with a directional cone beam or 360° circle, orientation, field-of-view angle, detection range, and map visibility toggle.
