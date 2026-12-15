@@ -1417,6 +1417,95 @@ async function runCardTests() {
   ghostEl.disconnectedCallback();
   discGhostEl.disconnectedCallback();
   console.log("Assertion 24 (Issue #9: LD2450 ghost target suppression, last_updated ranking, & discovery/fast-path): PASSED");
+
+  // 25. Persisted map zoom & pan position across card reloads + reset + validation
+  const origLs = global.localStorage;
+  const viewMem = new Map();
+  global.localStorage = {
+    getItem: (k) => (viewMem.has(k) ? viewMem.get(k) : null),
+    setItem: (k, v) => { viewMem.set(k, String(v)); },
+    removeItem: (k) => { viewMem.delete(k); },
+    get length() { return viewMem.size; },
+    key: (i) => Array.from(viewMem.keys())[i] || null,
+  };
+  try {
+    const mockSvgRect = { left: 0, top: 0, width: 800, height: 600 };
+    const attachMockSvg = (inst) => {
+      const mockSvg = {
+        attrs: {},
+        getBoundingClientRect: () => mockSvgRect,
+        querySelector: () => null,
+        getScreenCTM: () => null,
+        setAttribute(k, v) { this.attrs[k] = v; },
+      };
+      inst.shadowRoot.querySelector = (sel) => (sel === "#floor-svg" ? mockSvg : null);
+      return mockSvg;
+    };
+
+    const vp1 = new Cls();
+    vp1.setConfig({ type: "custom:presence-zone-studio-card", title: "ViewPersist" });
+    vp1.hass = makeHass();
+    attachMockSvg(vp1);
+    const baseCfg = vp1._getViewConfig();
+    vp1._zoomAt(0.75, 400, 300);
+    const zoomedVb = { ...vp1._manualVb };
+    if (!(zoomedVb.w < baseCfg.baseVb.w * 0.8)) {
+      throw new Error("Expected _zoomAt(0.75) to shrink viewBox width");
+    }
+
+    // Simulate pan drag on empty map area
+    const panTarget = { closest: () => null };
+    vp1._onPointerDownSvg({ pointerId: 1, button: 0, clientX: 200, clientY: 200, target: panTarget, preventDefault: () => {} });
+    vp1._onPointerMove({ pointerId: 1, clientX: 280, clientY: 250 });
+    vp1._onPointerUp({ pointerId: 1, type: "pointerup", clientX: 280, clientY: 250 });
+    const pannedVb = { ...vp1._manualVb };
+    if (Math.abs(pannedVb.x - zoomedVb.x) < 1 || Math.abs(pannedVb.y - zoomedVb.y) < 1) {
+      throw new Error("Expected pan drag to move manual viewBox");
+    }
+    if (!viewMem.has("presence_zone_studio_view_v1")) {
+      throw new Error("Expected zoom & pan viewBox to be persisted in localStorage");
+    }
+
+    // Reload: fresh card instance must restore persisted zoom & pan position
+    const vp2 = new Cls();
+    vp2.setConfig({ type: "custom:presence-zone-studio-card", title: "ViewPersist" });
+    vp2.hass = makeHass();
+    const restoredCfg = vp2._getViewConfig();
+    if (Math.abs(restoredCfg.vb.x - pannedVb.x) > 0.1 || Math.abs(restoredCfg.vb.y - pannedVb.y) > 0.1
+      || Math.abs(restoredCfg.vb.w - pannedVb.w) > 0.1 || Math.abs(restoredCfg.vb.h - pannedVb.h) > 0.1) {
+      throw new Error(`Expected reloaded card to restore viewBox ${JSON.stringify(pannedVb)}, got ${JSON.stringify(restoredCfg.vb)}`);
+    }
+
+    // Reset zoom clears persisted view so next reload starts at baseVb
+    vp2._resetZoom();
+    const vp3 = new Cls();
+    vp3.setConfig({ type: "custom:presence-zone-studio-card", title: "ViewPersist" });
+    vp3.hass = makeHass();
+    const resetCfg = vp3._getViewConfig();
+    if (Math.abs(resetCfg.vb.x - resetCfg.baseVb.x) > 0.1 || Math.abs(resetCfg.vb.w - resetCfg.baseVb.w) > 0.1) {
+      throw new Error("Expected _resetZoom to clear persisted viewBox");
+    }
+
+    // Corrupt / out-of-bounds stored viewBox is ignored safely
+    viewMem.set("presence_zone_studio_view_v1", JSON.stringify({
+      [resetCfg.viewCtx]: { x: 999999, y: 999999, w: 500, h: 500 },
+    }));
+    const vp4 = new Cls();
+    vp4.setConfig({ type: "custom:presence-zone-studio-card", title: "ViewPersist" });
+    vp4.hass = makeHass();
+    const safeCfg = vp4._getViewConfig();
+    if (Math.abs(safeCfg.vb.x - safeCfg.baseVb.x) > 0.1) {
+      throw new Error("Expected out-of-bounds persisted viewBox to be rejected safely");
+    }
+
+    vp1.disconnectedCallback();
+    vp2.disconnectedCallback();
+    vp3.disconnectedCallback();
+    vp4.disconnectedCallback();
+  } finally {
+    global.localStorage = origLs;
+  }
+  console.log("Assertion 25 (Issue #10: Persisted map zoom & pan position across reloads + reset + validation): PASSED");
 }
 
 runCardTests().catch((err) => { console.error(err); process.exit(1); });

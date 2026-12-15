@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-15
+
+### Added
+- **Persistent Map Zoom & Pan Position (#10):** Automatically save the manual SVG `viewBox` (`x`, `y`, `w`, `h`) to browser `localStorage` (`presence_zone_studio_view_v1`) after panning, 2-finger pinch-zooming, mouse-wheel zooming, and `+`/`-` zoom button clicks, scoped per view context (`storage_key`, mode, active map, room selection, and orientation) so desktop and mobile viewports keep independent crops.
+- **Safe View Restoration & Reset:** Validate persisted `viewBox` bounds against the active base view before restoring (ignoring stale/out-of-bounds values) and clear the saved view when clicking **Reset zoom**, selecting a room button, or toggling orientation.
+
 ## [1.2.1] - 2026-12-14
 
 ### Fixed

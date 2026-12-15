@@ -1,8 +1,9 @@
 const CARD_TAG = "presence-zone-studio-card";
-const CARD_VERSION = "1.2.1";
+const CARD_VERSION = "1.2.2";
 const STORAGE_PREFIX = "presence_zone_studio_v1:";
 const SIMPLE_STORAGE_KEY = "presence_zone_studio_simple_v1";
 const GLOBAL_STORAGE_KEY = "presence_zone_studio_global_v1";
+const VIEW_STORAGE_KEY = "presence_zone_studio_view_v1";
 const SYNC_META_KEY = "presence_zone_studio_sync_v1";
 const DEFAULT_HA_STORAGE_KEY = "presence_zone_studio_v1";
 const SYNC_DEBOUNCE_MS = 600;
@@ -607,6 +608,8 @@ class PresenceZoneStudioCard extends HTMLElement {
       { id: 2, lx: 1100, ly: 3200, moving: false },
     ];
     this._manualVb = null;
+    this._manualVbCtx = "";
+    this._savedViews = this._loadSavedViews();
     this._activePointers = new Map();
     this._pinch = null;
     this._drag = null;
@@ -1067,6 +1070,86 @@ class PresenceZoneStudioCard extends HTMLElement {
   _saveGlobalPrefs() {
     lsSetObj(GLOBAL_STORAGE_KEY, this._globalPrefs);
     this._markLocalMutation();
+  }
+
+  _loadSavedViews() {
+    const raw = lsGetObj(VIEW_STORAGE_KEY);
+    const out = {};
+    const keys = Object.keys(raw).slice(-40);
+    for (const k of keys) {
+      if (!isSafeKey(k)) continue;
+      const v = raw[k];
+      if (v && typeof v === "object" && !Array.isArray(v)
+        && Number.isFinite(v.x) && Number.isFinite(v.y)
+        && Number.isFinite(v.w) && Number.isFinite(v.h)
+        && v.w > 0 && v.h > 0) {
+        out[k] = { x: v.x, y: v.y, w: v.w, h: v.h };
+      }
+    }
+    return out;
+  }
+
+  _buildViewContextKey(mode, mapId, zoomRoomId, rotate90) {
+    const profile = this._getHaStorageKey();
+    return `${profile}|${mode}|${mapId || ""}|${zoomRoomId || "all"}|${rotate90 ? 1 : 0}`;
+  }
+
+  _isValidSavedVb(vb, baseVb) {
+    if (!vb || !baseVb) return false;
+    if (![vb.x, vb.y, vb.w, vb.h, baseVb.x, baseVb.y, baseVb.w, baseVb.h].every(Number.isFinite)) return false;
+    if (vb.w <= 0 || vb.h <= 0 || baseVb.w <= 0 || baseVb.h <= 0) return false;
+    const minW = baseVb.w / 6 * 0.9;
+    const maxW = baseVb.w * 1.6 * 1.1;
+    const minH = baseVb.h / 6 * 0.9;
+    const maxH = baseVb.h * 1.6 * 1.1;
+    if (vb.w < minW || vb.w > maxW || vb.h < minH || vb.h > maxH) return false;
+    const cx = vb.x + vb.w / 2;
+    const cy = vb.y + vb.h / 2;
+    const bcx = baseVb.x + baseVb.w / 2;
+    const bcy = baseVb.y + baseVb.h / 2;
+    if (Math.abs(cx - bcx) > baseVb.w * 3 || Math.abs(cy - bcy) > baseVb.h * 3) return false;
+    return true;
+  }
+
+  _resolveManualVb(viewCtx, baseVb, allowRestore = true) {
+    if (this._manualVb && this._manualVbCtx === viewCtx) {
+      return this._manualVb;
+    }
+    if (allowRestore && viewCtx && this._savedViews?.[viewCtx]) {
+      const saved = this._savedViews[viewCtx];
+      if (this._isValidSavedVb(saved, baseVb)) {
+        this._manualVb = { ...saved };
+        this._manualVbCtx = viewCtx;
+        return this._manualVb;
+      }
+    }
+    if (allowRestore) {
+      this._manualVb = null;
+      this._manualVbCtx = viewCtx;
+    }
+    return null;
+  }
+
+  _saveManualVb(vb, viewCtx) {
+    const ctx = viewCtx || this._manualVbCtx;
+    if (!ctx || !vb || ![vb.x, vb.y, vb.w, vb.h].every(Number.isFinite) || vb.w <= 0 || vb.h <= 0) return;
+    const r2 = (n) => Math.round(n * 100) / 100;
+    const next = { x: r2(vb.x), y: r2(vb.y), w: r2(vb.w), h: r2(vb.h) };
+    if (!this._savedViews || typeof this._savedViews !== "object") this._savedViews = {};
+    delete this._savedViews[ctx];
+    this._savedViews[ctx] = next;
+    const keys = Object.keys(this._savedViews);
+    while (keys.length > 40) {
+      delete this._savedViews[keys.shift()];
+    }
+    lsSetObj(VIEW_STORAGE_KEY, this._savedViews);
+  }
+
+  _clearSavedManualVb(viewCtx) {
+    const ctx = viewCtx || this._manualVbCtx;
+    if (!ctx || !this._savedViews || !Object.prototype.hasOwnProperty.call(this._savedViews, ctx)) return;
+    delete this._savedViews[ctx];
+    lsSetObj(VIEW_STORAGE_KEY, this._savedViews);
   }
   _loadSimplePrefs() { return lsGetObj(SIMPLE_STORAGE_KEY); }
   _saveSimplePrefs() {
@@ -2352,7 +2435,8 @@ class PresenceZoneStudioCard extends HTMLElement {
       const b = s ? s.bounds : { xMin: -4860, xMax: 4860, yMin: 0, yMax: 7560 };
       const pad = 400;
       const baseVb = { x: b.xMin - pad, y: b.yMin - pad, w: (b.xMax - b.xMin) + pad * 2, h: (b.yMax - b.yMin) + pad * 2 };
-      const vb = this._manualVb || baseVb;
+      const viewCtx = this._buildViewContextKey("radar", selLd || "", "all", false);
+      const vb = this._resolveManualVb(viewCtx, baseVb, true) || baseVb;
       return {
         mode: "radar",
         rotate90: false,
@@ -2360,6 +2444,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         rotCy: 0,
         baseVb,
         vb,
+        viewCtx,
         viewBox: `${vb.x.toFixed(1)} ${vb.y.toFixed(1)} ${vb.w.toFixed(1)} ${vb.h.toFixed(1)}`,
         scalePxPerMm: 1,
         rooms: effRooms,
@@ -2411,7 +2496,9 @@ class PresenceZoneStudioCard extends HTMLElement {
       ? { x: rotCx - rawH / 2, y: rotCy - rawW / 2, w: rawH, h: rawW }
       : { x: rawX, y: rawY, w: rawW, h: rawH };
 
-    const vb = this._manualVb || baseVb;
+    const viewCtx = this._buildViewContextKey("map", this._activeMapId || "", this._globalPrefs.zoomRoomId || "all", rotate90);
+    const allowRestore = !(isStandalone && !imgInfo);
+    const vb = this._resolveManualVb(viewCtx, baseVb, allowRestore) || baseVb;
 
     return {
       mode: "map",
@@ -2425,6 +2512,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       rotCy,
       baseVb,
       vb,
+      viewCtx,
       viewBox: `${vb.x.toFixed(1)} ${vb.y.toFixed(1)} ${vb.w.toFixed(1)} ${vb.h.toFixed(1)}`,
       scalePxPerMm,
       rooms: effRooms,
@@ -2465,8 +2553,9 @@ class PresenceZoneStudioCard extends HTMLElement {
     return { x: inv.x, y: inv.y };
   }
 
-  _applyManualVb(vb) {
+  _applyManualVb(vb, viewCtx) {
     this._manualVb = vb;
+    if (viewCtx) this._manualVbCtx = viewCtx;
     const svg = this.shadowRoot?.querySelector("#floor-svg");
     if (svg) {
       svg.setAttribute("viewBox", `${vb.x.toFixed(1)} ${vb.y.toFixed(1)} ${vb.w.toFixed(1)} ${vb.h.toFixed(1)}`);
@@ -2493,10 +2582,14 @@ class PresenceZoneStudioCard extends HTMLElement {
     }
     const nx = cur.x + (cur.w - newW) * fx;
     const ny = cur.y + (cur.h - newH) * fy;
-    this._applyManualVb({ x: nx, y: ny, w: newW, h: newH });
+    const nextVb = { x: nx, y: ny, w: newW, h: newH };
+    this._applyManualVb(nextVb, viewCfg.viewCtx);
+    this._saveManualVb(nextVb, viewCfg.viewCtx);
   }
 
   _resetZoom() {
+    const viewCfg = this._getViewConfig();
+    this._clearSavedManualVb(viewCfg.viewCtx);
     this._manualVb = null;
     this._render(true);
   }
@@ -2718,6 +2811,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         startMid: { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 },
         startVb: curVb,
         baseW: viewCfg.baseVb.w,
+        viewCtx: viewCfg.viewCtx,
       };
       return;
     }
@@ -2836,7 +2930,7 @@ class PresenceZoneStudioCard extends HTMLElement {
         y: svb.y + (svb.h - newH) * fy - panDy,
         w: newW,
         h: newH,
-      });
+      }, this._pinch.viewCtx);
       return;
     }
 
@@ -2855,7 +2949,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       const svb = d.startVb;
       const dxSvg = (dxPx / rect.width) * svb.w;
       const dySvg = (dyPx / rect.height) * svb.h;
-      this._applyManualVb({ x: svb.x - dxSvg, y: svb.y - dySvg, w: svb.w, h: svb.h });
+      this._applyManualVb({ x: svb.x - dxSvg, y: svb.y - dySvg, w: svb.w, h: svb.h }, d.viewCfg?.viewCtx);
       return;
     }
 
@@ -2966,7 +3060,9 @@ class PresenceZoneStudioCard extends HTMLElement {
   _onPointerUp(e) {
     this._activePointers.delete(e.pointerId);
     if (this._pinch && this._activePointers.size < 2) {
+      const pinchCtx = this._pinch.viewCtx;
       this._pinch = null;
+      if (this._manualVb) this._saveManualVb(this._manualVb, pinchCtx);
       return;
     }
     if (!this._drag) return;
@@ -3014,6 +3110,9 @@ class PresenceZoneStudioCard extends HTMLElement {
           this._render(true);
           return;
         }
+      }
+      if (d.moved && this._manualVb) {
+        this._saveManualVb(this._manualVb, d.viewCfg?.viewCtx);
       }
       return;
     }
@@ -3953,6 +4052,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       });
       on("#btn-toggle-orient", "click", () => {
         this._globalPrefs.orientation = this._getViewConfig().rotate90 ? "landscape" : "portrait";
+        this._clearSavedManualVb(this._getViewConfig().viewCtx);
         this._manualVb = null; this._saveGlobalPrefs(); this._render(true);
       });
 
@@ -3968,6 +4068,7 @@ class PresenceZoneStudioCard extends HTMLElement {
       });
       onAll("[data-room]", "click", (b) => {
         this._globalPrefs.zoomRoomId = b.getAttribute("data-room");
+        this._clearSavedManualVb(this._getViewConfig().viewCtx);
         this._manualVb = null; this._saveGlobalPrefs(); this._render(true);
       });
 
